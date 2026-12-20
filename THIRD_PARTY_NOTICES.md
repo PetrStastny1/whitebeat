@@ -19,3 +19,10 @@ own animation clips are played. Skis, poles, rifle, hat and goggles are built in
 ## Libraries
 
 - three.js (MIT), including its GLTFLoader, SkeletonUtils, BufferGeometryUtils and the meshoptimizer decoder (MIT) shipped with it.
+
+## Font (public/fonts/)
+
+`BarlowCondensed-ExtraBoldItalic.woff2` and `BarlowCondensed-SemiBold.woff2` are **Barlow Condensed** by The
+Barlow Project Authors (https://github.com/jpt/barlow), from the google/fonts repository, licensed under the
+**SIL Open Font License 1.1** (`public/fonts/OFL-BarlowCondensed.txt`). Subset to Latin and Czech characters
+and converted to WOFF2 with fontTools; the font name is unchanged (allowed by the OFL for unmodified glyphs).

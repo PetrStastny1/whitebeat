@@ -35,5 +35,11 @@
   "results.menu": "Menu",
   "results.of": "of {n}",
   "aria.stage": "Biathlon stadium",
-  "you": "You"
+  "you": "You",
+  "hud.biathlon": "Biathlon",
+  "hud.sprint": "Sprint {km} km",
+  "hud.energy": "Energy",
+  "hud.hr": "HR",
+  "hud.shooting": "Shooting",
+  "hud.range": "Range"
 }

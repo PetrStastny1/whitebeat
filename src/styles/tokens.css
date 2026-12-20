@@ -21,10 +21,20 @@
   --good: #19b37d;
   --perfect: #4be3a5;
   --white: #ffffff;
-  --scope-dark: rgba(4, 8, 16, 0.94);
+  --scope-dark: rgba(3, 9, 22, 0.96);
   --shadow: 0 2px 0 rgba(15, 29, 54, 0.12), 0 10px 26px rgba(15, 29, 54, 0.22);
   --text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 
+  /* HUD (the reference overlay): navy glass, white italic condensed type, cyan accent. */
+  --hud-glass: rgba(9, 24, 54, 0.78);
+  --hud-edge: rgba(140, 185, 240, 0.28);
+  --hud-line: rgba(160, 200, 245, 0.3);
+  --hud-ink: #06142d;
+  --hud-shadow: 0 6px 24px rgba(4, 12, 30, 0.35);
+  --cyan: #21d4f5;
+  --hud-red: #ff3b3b;
+  --hud-green: #35e08f;
+  --font-hud: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif;
   --font: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
   --font-num: 'SF Pro Display', 'Inter', 'Segoe UI', system-ui, sans-serif;
   --text-xs: 11px;

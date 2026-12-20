@@ -32,9 +32,34 @@ const screen = document.getElementById('screen')!
 const sound = new Sound()
 sound.enabled = save.sound
 
+// The HUD and the stadium's boards, bibs and screen are drawn in the bundled condensed type: load it first.
+await Promise.all([document.fonts.load('italic 800 32px "Barlow Condensed"'), document.fonts.load('600 16px "Barlow Condensed"')]).catch(() => undefined)
 const gltf = await loadAthlete(import.meta.env.BASE_URL)
 let race: Race = newRace(seedOf())
-const view = new RaceView(canvas, gltf, race.racers.length)
+const view = new RaceView(canvas, gltf, race.racers.length, 'high')
+// Quality: ?q=0…3 (or high/low) pins a level for captures; otherwise start at the level this device settled on
+// (best at first) and step down while a race cannot hold ~55 fps.
+const pinned = ((q) => (q === 'high' ? 3 : q === 'low' ? 0 : q !== null && /^[0-3]$/.test(q) ? Number(q) : null))(params.get('q'))
+view.setLevel(pinned ?? save.quality ?? 3)
+document.documentElement.dataset.quality = String(view.level)
+const adapt = { time: 0, frames: 0 }
+function adaptQuality(dt: number): void {
+  if (pinned !== null || mode !== 'race' || race.clock < 1.5 || view.level === 0) return
+  adapt.time += dt
+  adapt.frames++
+  if (adapt.time < 2.5) return
+  const fps = adapt.frames / adapt.time
+  adapt.time = adapt.frames = 0
+  if (fps < 52) {
+    view.setLevel(view.level - 1)
+    document.documentElement.dataset.quality = String(view.level)
+    save.quality = view.level
+    writeSave(save)
+  } else if (save.quality === null) {
+    save.quality = view.level
+    writeSave(save)
+  }
+}
 view.setReduceMotion(matchMedia('(prefers-reduced-motion: reduce)').matches)
 let hud = new Hud(hudRoot)
 let mode: Mode = 'title'
@@ -273,9 +298,11 @@ if (params.has('manual')) {
   last = 0
 } else {
   const loop = (now: number) => {
-    const dt = Math.min(0.1, (now - last) / 1000)
+    const raw = (now - last) / 1000
+    const dt = Math.min(0.1, raw)
     last = now
     frame(dt)
+    adaptQuality(raw)
     requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)
@@ -305,6 +332,17 @@ if (params.has('test')) {
         for (let i = 0; i < Math.round(seconds / STEP); i++) stepOnce()
       },
       scope: () => view.scopeAmount,
+      /** Triangles per visible object (instances counted), largest first: for budgeting. */
+      breakdown: () => {
+        const out: [string, number][] = []
+        view.world.scene.traverseVisible((o) => {
+          const m = o as unknown as { isMesh?: boolean; geometry?: { index: { count: number } | null; attributes: { position: { count: number } } }; count?: number; isInstancedMesh?: boolean }
+          if (!m.isMesh || !m.geometry) return
+          const tris = (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3
+          out.push([`${o.type}:${o.parent?.type ?? ''}`, Math.round(tris * (m.isInstancedMesh ? (m.count ?? 1) : 1))])
+        })
+        return out.sort((a, b) => b[1] - a[1]).slice(0, 25)
+      },
       view,
     },
   })

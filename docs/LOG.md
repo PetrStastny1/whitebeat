@@ -59,6 +59,40 @@ prototype scope. "k potvrzení" = Petr should confirm before v1.
 - The range lies just past the arch (mats at x = 6.4 …), the penalty oval south-west of it. Jumps in the logic
   path (lap end → mat, penalty end → lap start) glide out over ~0.5 s instead of teleporting.
 
+## 2026-12-20 — Look: the reference frame (branch `look`)
+
+- **Question:** Petr: "fun with rewards and daily challenges, but not in this look". First brief was two art
+  directions (A golden hour, B TV broadcast); it was dropped mid-way for one direction as close as possible to
+  Petr's reference picture (AI-generated, semi-photoreal: close third-person skier, snowy spruces, red course
+  flags, stadium with stands, screen and light towers, mountains, navy/cyan TV HUD).
+- **Decision:** one look, built procedurally in three.js (all assets made in code, plus the CC0 athlete):
+  - Sky shader (deep blue, wisps), a ring of ridged-noise mountains with CPU-marched sun shadows baked per vertex
+    and per-pixel snow/rock/snowy-forest with distance haze (`scenery.ts`).
+  - Snow terrain with a noise micro-normal and sun glints; a wider groomed track (corduroy, skate marks, classic
+    groove pairs at both edges); red course flags waving in one draw call; rocky banks (`world.ts`, `forest.ts`).
+  - Snow-laden spruces (smooth-shaded drooping tiers, clumped snow in the shader) instanced in 42 m chunks:
+    frustum-culled, detailed + shadow-casting near the camera, cheap far (`forest.ts`).
+  - Stadium: three stands with ~1 000 instanced spectators bobbing in the vertex shader, a big screen, floodlight
+    towers, national flags (NOR, GER, FRA, CZE, SWE, ITA, AUT, FIN), blue sponsor boards with invented marks,
+    start/finish gantry (`stadium.ts`). Range: red mats, target bank with numbered faces.
+  - Athlete: race suit coloured per bone (base, shoulder/arm and knee panels, gloves, boots), bibs front and back
+    with the racer's number, rifle on the back across the spine, skating skis in a V, V2 skating pose
+    (`skate()` in poses.ts) instead of the classic stride.
+  - Post chain (`post.ts`): MSAA HDR target, quarter/eighth-res bloom, ACES, grade, vignette, scope lens fringe.
+  - HUD rebuilt like the reference: discipline/time/place, course map + elevation profile, speed gauge, energy
+    and heart bars, distance + shooting rows, in-world "STŘELNICE x m" marker; Barlow Condensed (OFL, bundled).
+    Portrait phones get the same cards rearranged. Camera: close behind and above, looking along the course.
+- **Adaptive quality** (Petr: phones should get the high look where they can): every device starts at level 3;
+  after 1.5 s of a race, each 2.5 s window under 52 fps steps down one level (3 full → 2 pixel ratio ×0.75, no
+  bloom → 1 1024 shadows, no tree shadows, 70 % crowd → 0 no post, ×0.65, 45 % crowd). The level is saved
+  (`save.quality`); `?q=0…3` pins it (captures use 3, e2e uses 0 so software GL keeps the clock moving).
+- **HUD distances** are shown on the sprint scale: the 900 m race reads as 7.5 km (×8.33), heights in the
+  profile use the same factor so gradients stay true; the range marker uses it too. Speed is the real m/s × 3.6.
+- **Not possible here:** Poly Haven / ambientCG (HDRI, photo backdrop, PBR snow, scanned trees) are blocked by
+  this session's network allow-list (api.polyhaven.com refused), so no photo assets: everything is procedural.
+  No better CC0 athlete was found in the reachable Quaternius/Kenney mirror (same-era low-poly figures).
+- **Measured** (`tools/capture/perf.ts`, software GL, stadium approach on lap 2, dev build): see STATUS.
+
 ## Open (for v1)
 
 - Rival pacing is a simple effort profile; the player wins most races with good play (sim: hold+patient 2.2,

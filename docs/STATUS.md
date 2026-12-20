@@ -4,6 +4,24 @@
 - Branch: `prototype` (main has only the initial commit). Local repo, no remote, nothing pushed or deployed.
 - Checks (2026-12-20): lint OK, typecheck OK, unit tests 16/16, build OK, e2e 2/2 on E2E_PORT 49617.
 
+## Branch `look` (2026-12-20): the reference look
+
+- One look as close as practical to Petr's reference picture (LOG "Look: the reference frame"): procedural
+  mountains and sky, snow-laden spruce forest, corduroy track with classic grooves, red course flags, rocks,
+  stadium with ~1 000 spectators, screen, floodlights, flags, boards; athlete with suit panels, bibs, rifle on the
+  back, skating pose; post chain (MSAA, bloom, ACES, grade, vignette); reference-style HUD (EN/CS, landscape and
+  portrait); adaptive quality 3→0 saved per device, `?q=` pins it.
+- Frames: `/mnt/user-data/outputs/whitebeat-look-ref-1..3.jpg` (1672×941), `whitebeat-look-ref-portrait.jpg`
+  (390×844), `whitebeat-look-vs-ref.jpg` (reference | game). Capture: `node tools/capture/look.ts <url> <out> w h q name:s…`.
+- Checks: lint, typecheck, unit 16/16, build OK (dist 1.3 MB, JS 207 kB gzip), e2e 2/2 (e2e pins `q=0` and waits up
+  to 25 s for the range: software GL is slow with the new scene).
+- Perf (`tools/capture/perf.ts`, software GL, dev build, stadium approach; few frames, so ±50 %): game JS per frame
+  1× ≈ 2–6 ms, 4× CPU ≈ 6–38 ms (phone viewport, level 3, worst); draw calls 85–147; triangles incl. shadow pass
+  ≈ 500–590 k at level 3, 350–410 k at level 0. **Over the budgets** (phone 120 / 250 k, desktop 150 / 400 k):
+  next cuts are a mountain LOD, an impostor for far trees, and the crowd as camera-facing cards.
+- Gaps vs the reference: no photo/HDRI/PBR assets (Poly Haven blocked by the network allow-list), stylised
+  low-poly athlete and crowd, trees read as stylised, the scope view is plain, real GPU fps unmeasured.
+
 ## Done
 
 - Race logic (pure, deterministic, 60 Hz): 300 m loop with climbs/descents, 3 laps, prone + standing bouts, penalty loop 48 m per miss, 5 AI rivals with pacing and shooting %, drafting, lane assist, split gap, results and coins.

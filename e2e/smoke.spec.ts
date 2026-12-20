@@ -24,7 +24,7 @@ function watchErrors(page: Page): string[] {
 test('title → race: countdown, taps and holds ski, the heart shows on the HUD', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
-  await page.goto('/?test&lang=en&seed=5')
+  await page.goto('/?test&lang=en&seed=5&q=0')
   await expect(page.getByTestId('title')).toBeVisible({ timeout: 30_000 })
   await page.getByTestId('play').click()
   await expect(page.getByTestId('clock')).toBeVisible()
@@ -60,11 +60,11 @@ test('title → race: countdown, taps and holds ski, the heart shows on the HUD'
 test('the range: the scope opens, hold-and-release shoots, hits turn targets white, misses send to the penalty loop, then the results', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
-  await page.goto('/?test&lang=cs&seed=5')
+  await page.goto('/?test&lang=cs&seed=5&q=0')
   await page.getByTestId('play').click()
-  await expect.poll(async () => (await hooks(page)).clock, { timeout: 10_000 }).toBeGreaterThan(0.1)
+  await expect.poll(async () => (await hooks(page)).clock, { timeout: 25_000 }).toBeGreaterThan(0.1)
   await page.evaluate(() => (window as unknown as Hooks).whitebeat.toLapEnd(1))
-  await expect.poll(async () => (await hooks(page)).racers[0].range?.step ?? '', { timeout: 10_000 }).toBe('shoot')
+  await expect.poll(async () => (await hooks(page)).racers[0].range?.step ?? '', { timeout: 25_000 }).toBe('shoot')
   await expect(page.getByTestId('scope')).toHaveAttribute('data-on', '', { timeout: 5000 })
   await expect(page.getByTestId('targets').locator('i')).toHaveCount(5)
   await expect(page.getByTestId('wind')).toContainText('Vítr')

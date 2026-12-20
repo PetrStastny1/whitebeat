@@ -35,5 +35,11 @@
   "results.menu": "Menu",
   "results.of": "z {n}",
   "aria.stage": "Biatlonový stadion",
-  "you": "Ty"
+  "you": "Ty",
+  "hud.biathlon": "Biatlon",
+  "hud.sprint": "Sprint {km} km",
+  "hud.energy": "Energie",
+  "hud.hr": "Tep",
+  "hud.shooting": "Střelba",
+  "hud.range": "Střelnice"
 }

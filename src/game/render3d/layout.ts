@@ -71,5 +71,5 @@ export function nearTrack(x: number, z: number): { d: number; y: number } {
 
 /** The flat stadium and range area (kept clear of trees and hills). */
 export function inStadium(x: number, z: number): boolean {
-  return x > -42 && x < 40 && z > -9 && z < BOARD_Z + 5 && !(z > 20 && Math.abs(x) > 18)
+  return x > -42 && x < 40 && z > -9 && z < BOARD_Z + 5 && !(z > 20 && Math.abs(x) > 18) && !(x < -32 && z < -4)
 }

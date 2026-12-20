@@ -1,11 +1,7 @@
 import {
   ACESFilmicToneMapping,
-  BufferGeometry,
   Color,
-  Float32BufferAttribute,
-  InstancedMesh,
   Matrix4,
-  MeshLambertMaterial,
   PCFShadowMap,
   PerspectiveCamera,
   Quaternion,
@@ -22,8 +18,10 @@ import { gradeAt, LAP_LENGTH } from '../logic/track.ts'
 import { AthleteKit, LOOKS, type Pose, type Rig } from './athlete.ts'
 import { BREATH, snowfall, Spray, WHITE } from './effects.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, penaltyPoint, trackPoint, VERT, type Pose2 } from './layout.ts'
-import { aimStanding, cheer, prone, stand, stride, tuck } from './poses.ts'
-import { buildWorld, crowdSeats, rangeWindFlags, SLOTS, type World } from './world.ts'
+import { aimStanding, cheer, prone, skate, stand, tuck } from './poses.ts'
+import { Post } from './post.ts'
+import { SUN_DIR, type Quality } from './style.ts'
+import { buildWorld, RANGE_MARK, rangeWindFlags, SLOTS, type World } from './world.ts'
 
 /**
  * The race on screen: positions every racer from the logic state, poses their bodies and gear, runs the
@@ -32,6 +30,9 @@ import { buildWorld, crowdSeats, rangeWindFlags, SLOTS, type World } from './wor
  */
 
 const UP = new Vector3(0, 1, 0)
+const EXPOSURE = 1.0
+/** Bib offsets from the torso bone in its frame (metres): height, out to the chest, out to the back. */
+const BIB = { y: 0.11, front: 0.135, back: 0.15 }
 
 interface Visual {
   rig: Rig
@@ -55,12 +56,15 @@ export interface Projected {
 
 export class RaceView {
   readonly renderer: WebGLRenderer
-  readonly camera = new PerspectiveCamera(55, 1, 0.1, 900)
+  readonly camera = new PerspectiveCamera(55, 1, 0.1, 1600)
+  readonly quality: Quality
+  private readonly post: Post | null
+  private readonly bibs: number[] = []
   readonly world: World
   private readonly kit: AthleteKit
   private readonly visuals: Visual[] = []
   private readonly spray = new Spray()
-  private readonly snow = snowfall(1400)
+  private readonly snow = snowfall(1)
   private readonly windFlags: Object3D[]
   private readonly camPos = new Vector3(-20, 6, 8)
   private readonly camLook = new Vector3()
@@ -76,14 +80,18 @@ export class RaceView {
   /** Title screen: the camera orbits the start grid. */
   title = false
 
-  constructor(canvas: HTMLCanvasElement, gltf: GLTF, racers: number) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+  constructor(canvas: HTMLCanvasElement, gltf: GLTF, racers: number, quality: Quality) {
+    this.quality = quality
+    // High: MSAA happens in the post chain's scene target; low: the canvas's own antialiasing, no post.
+    this.renderer = new WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance' })
     this.renderer.outputColorSpace = SRGBColorSpace
     this.renderer.toneMapping = ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.12
+    this.renderer.toneMappingExposure = EXPOSURE
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = PCFShadowMap
-    this.world = buildWorld()
+    this.renderer.info.autoReset = false
+    this.post = quality === 'high' ? new Post() : null
+    this.world = buildWorld(quality)
     this.kit = new AthleteKit(gltf, racers)
     const { group, flags } = rangeWindFlags()
     this.windFlags = flags
@@ -92,9 +100,9 @@ export class RaceView {
       const rig = this.kit.rig(LOOKS[i % LOOKS.length], i)
       this.world.scene.add(rig.root)
       this.kit.equipment.hats.setColorAt(i, new Color(LOOKS[i % LOOKS.length].hat))
+      this.bibs.push(-1)
       this.visuals.push({ rig, slot: i % SLOTS, offset: new Vector3(), last: null, yaw: 0, side: 0, lastStride: 0, stage: 0, breath: i * 0.37, flips: [-1, -1, -1, -1, -1] })
     }
-    this.buildCrowd()
   }
 
   setReduceMotion(on: boolean): void {
@@ -104,38 +112,17 @@ export class RaceView {
   resize(width: number, height: number, dpr: number): void {
     this.width = width
     this.height = height
-    this.renderer.setPixelRatio(dpr)
+    this.dpr = dpr
+    const scale = this.level >= 3 ? 1 : this.level >= 1 ? 0.75 : 0.65
+    this.renderer.setPixelRatio(dpr * scale)
     this.renderer.setSize(width, height, false)
+    this.post?.setSize(width * dpr * scale, height * dpr * scale, EXPOSURE)
     this.camera.aspect = width / height
     this.camera.updateProjectionMatrix()
   }
 
   get portrait(): boolean {
     return this.height > this.width
-  }
-
-  /** Spectators: posed copies of the athlete baked into static meshes, three looks, instanced on the stands. */
-  private buildCrowd(): void {
-    const seats = crowdSeats()
-    const jackets = ['#e2384b', '#1d3f8f', '#f2b705', '#0f8f86', '#ffffff', '#8a4fd8']
-    const variants = [0, 1, 2]
-    const material = new MeshLambertMaterial({ vertexColors: true })
-    for (const v of variants) {
-      const rig = this.kit.rig({ suit: jackets[(v * 2 + 1) % jackets.length], trim: '#ffffff', hat: '#ffffff' }, v + 1)
-      rig.pose(cheer(v), 0, Infinity)
-      const mine = seats.filter((_, i) => i % 3 === v)
-      const mesh = new InstancedMesh(bake(rig), material, mine.length)
-      const base: Matrix4[] = []
-      const q = new Quaternion()
-      mine.forEach(([x, y, z], i) => {
-        const m = new Matrix4().compose(new Vector3(x, y, z), q.setFromAxisAngle(UP, (Math.sin(i * 3.1) * 0.4)), new Vector3(1, 1, 1).multiplyScalar(0.92 + ((i * 7) % 5) * 0.03))
-        base.push(m)
-        mesh.setMatrixAt(i, m)
-      })
-      this.world.crowd.push(mesh)
-      this.world.crowdBase.push(base)
-      this.world.scene.add(mesh)
-    }
   }
 
   /** Reacts to the step's events: spray on pushes, slips, shots, flips. */
@@ -245,7 +232,7 @@ export class RaceView {
       v.rig.root.rotation.y = Math.PI / 2 - v.yaw
       v.breath += dt * (r.motion.hr / 60) * 0.5
       v.rig.pose(this.poseOf(r, v, race), dt, isRange(r.stage) ? 7 : 14)
-      this.gear(r, v, i)
+      this.gear(r, v, i, race)
       // Rivals: a puff of snow on each stride; everyone: breath clouds in the cold air.
       if (!r.player && isLap(r.stage) && !r.motion.tuck) {
         if (r.stride < v.lastStride && pos.distanceTo(this.camPos) < 40) {
@@ -267,13 +254,23 @@ export class RaceView {
         this.spray.emit(head, fwd.multiplyScalar(0.6 + strong).add(new Vector3(0, 0.25, 0)), 3, 0.25, 0.14 + strong * 0.12, 0.9 + strong * 0.5, BREATH, -0.3, 1.6)
       }
     })
+    race.racers.forEach((r, i) => {
+      if (this.bibs[i] !== r.bib) {
+        this.bibs[i] = r.bib
+        eq.setBib(i, r.bib)
+      }
+    })
     eq.flush()
     this.updateBoards(race)
-    this.updateCrowd(race)
     this.spray.update(dt)
     this.updateCamera(race, me, dt)
-    this.world.sun.position.copy(this.visuals[0].rig.root.position).add(new Vector3(0.55, 0.2, -0.81).normalize().multiplyScalar(60))
-    this.world.sun.target.position.copy(this.visuals[0].rig.root.position)
+    // The shadow box follows a point a little ahead of the player, snapped to shadow texels so edges do not crawl.
+    const focus = this.visuals[0].rig.root.position.clone().addScaledVector(new Vector3(Math.cos(this.visuals[0].yaw), 0, Math.sin(this.visuals[0].yaw)), 8)
+    const texel = (this.world.sun.shadow.camera.right * 2) / this.world.sun.shadow.mapSize.x
+    focus.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel)
+    this.world.sun.position.copy(focus).addScaledVector(SUN_DIR, 80)
+    this.world.sun.target.position.copy(focus)
+    this.world.forest.update(this.camera.position)
     for (const o of this.world.followCamera) o.position.copy(this.camera.position)
     this.snow.uniforms.time.value = this.time
     this.snow.uniforms.centre.value.copy(this.camera.position)
@@ -290,7 +287,7 @@ export class RaceView {
     if (isRange(r.stage)) {
       const visit = r.range!
       const breath = Math.sin(v.breath * Math.PI * 2)
-      if (visit.step === 'approach') return stride(((v.side + Math.min(1, 1 - visit.timer / RANGE.approach)) / 2) % 1, 0.3, 0)
+      if (visit.step === 'approach') return skate(((v.side + Math.min(1, 1 - visit.timer / RANGE.approach)) / 2) % 1, 0.3, 0)
       if (visit.step === 'leave') return stand(breath)
       return visit.bout.posture === 'prone' ? prone(breath) : aimStanding(breath)
     }
@@ -302,7 +299,7 @@ export class RaceView {
       if (r.stride < v.lastStride) v.side ^= 1
       cycle = (v.side + r.stride) / 2
     }
-    return stride(cycle % 1, Math.min(1, r.motion.effort + 0.2), Math.max(0, grade) * 3)
+    return skate(cycle % 1, Math.min(1, r.motion.effort + 0.2), Math.max(0, grade) * 3)
   }
 
   private readonly tmpA = new Vector3()
@@ -310,8 +307,9 @@ export class RaceView {
   private readonly qa = new Quaternion()
   private readonly qb = new Quaternion()
   private readonly s1 = new Vector3(1, 1, 1)
+  private readonly qc = new Quaternion()
 
-  private gear(r: Racer, v: Visual, i: number): void {
+  private gear(r: Racer, v: Visual, i: number, race: Race): void {
     const eq = this.kit.equipment
     const rig = v.rig
     const root = rig.root.position
@@ -328,8 +326,13 @@ export class RaceView {
     ] as const) {
       const at = rig.at(foot, this.tmpA)
       if (lying) at.y = root.y + 0.06
-      else at.y = Math.max(root.y + 0.085, Math.min(at.y - 0.04, root.y + 0.16))
-      eq.set(eq.skis, i * 2 + k, at.addScaledVector(fwd, lying ? -0.2 : 0.18), this.qb.copy(heading).multiply(pitch), this.s1)
+      else at.y = Math.max(root.y + 0.06, Math.min(at.y - 0.05, root.y + 0.2))
+      // Skating: each ski toes out in a V; the tuck and the mat keep them parallel.
+      const skating = !lying && !onMat && !r.motion.tuck && race.clock >= 0 && r.stage !== FINISHED
+      const vee = skating ? (k === 0 ? 0.26 : -0.26) : 0
+      const splay = this.qc.setFromAxisAngle(UP, vee)
+      const dir = fwd.clone().applyAxisAngle(UP, -vee)
+      eq.set(eq.skis, i * 2 + k, at.addScaledVector(dir, lying ? -0.2 : 0.12), this.qb.copy(heading).multiply(splay).multiply(pitch), this.s1)
     }
     // Poles: from the hand to a tip planted behind (skiing), tucked under the arms (tuck), in the snow by the mat.
     for (const [k, hand] of [
@@ -359,8 +362,9 @@ export class RaceView {
     } else {
       const torso = rig.at('Torso', this.tmpA)
       const frame = rig.frame('Torso', this.qb)
-      const back = new Vector3(0, 0.16, -0.2).applyQuaternion(frame)
-      const tilt = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2 + 0.1).premultiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.5))
+      const back = new Vector3(-0.06, 0.1, -0.2).applyQuaternion(frame)
+      // Muzzle up over the right shoulder, stock down by the left hip; the action faces out.
+      const tilt = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -0.3).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2)).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI))
       eq.set(eq.rifles, i, torso.add(back), frame.multiply(tilt), this.s1)
     }
     // Hat and goggles on the head.
@@ -368,6 +372,12 @@ export class RaceView {
     const hf = rig.frame('Head', this.qb)
     eq.set(eq.hats, i, head.clone().add(new Vector3(0, this.kit.headTop - 0.09, -0.005).applyQuaternion(hf)), hf, this.s1)
     eq.set(eq.goggles, i, head.add(new Vector3(0, this.kit.headTop - 0.165, 0).applyQuaternion(hf)), hf, this.s1)
+    // Bibs on the chest and the back, following the torso.
+    const chest = rig.at('Torso', this.tmpA)
+    const tf = rig.frame('Torso', this.qb)
+    const flip = this.qc.copy(tf).multiply(new Quaternion().setFromAxisAngle(UP, Math.PI))
+    eq.set(eq.bibs, i * 2, chest.clone().add(new Vector3(0, BIB.y, BIB.front).applyQuaternion(tf)), tf, this.s1)
+    eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, BIB.y, -BIB.back).applyQuaternion(tf)), flip, this.s1)
   }
 
   private palm(rig: Rig, side: 'L' | 'R', out: Vector3): Vector3 {
@@ -406,19 +416,6 @@ export class RaceView {
     covers.instanceMatrix.needsUpdate = true
   }
 
-  private updateCrowd(race: Race): void {
-    const excited = race.clock < 0 ? 0.4 : 1
-    this.world.crowd.forEach((mesh, g) => {
-      this.world.crowdBase[g].forEach((base, i) => {
-        const hop = Math.max(0, Math.sin(this.time * (6 + (i % 3)) + i * 1.7)) * 0.12 * excited
-        this.m.copy(base)
-        this.m.elements[13] += hop
-        mesh.setMatrixAt(i, this.m)
-      })
-      mesh.instanceMatrix.needsUpdate = true
-    })
-  }
-
   private updateCamera(race: Race, me: Racer, dt: number): void {
     const v = this.visuals[0]
     const root = v.rig.root.position
@@ -451,19 +448,26 @@ export class RaceView {
     } else if (visit && visit.step !== 'approach' && visit.step !== 'leave') {
       // On the mat: a three-quarter view from behind the shooter's right shoulder, then into the scope.
       const proneBout = visit.bout.posture === 'prone'
-      pos = root.clone().add(proneBout ? new Vector3(-2.2, 2.0, -1.0) : new Vector3(-1.7, 2.1, -2.5))
-      look = root.clone().add(proneBout ? new Vector3(0, 0.25, 1.1) : new Vector3(0, 1.3, 0.6))
-      fov = portrait ? 56 : 46
+      // Broadcast angle: low behind the shooter's left shoulder (the side away from the gantry), down the range.
+      pos = root.clone().add(proneBout ? new Vector3(1.5, 1.25, -2.4) : new Vector3(1.3, 1.9, -2.6))
+      look = root.clone().add(proneBout ? new Vector3(-0.3, 0.5, 6) : new Vector3(-0.3, 1.3, 6))
+      fov = portrait ? 58 : 44
       if (visit.step === 'shoot') scopeWant = 1
       rate = 5
     } else {
+      // Close behind and a little above the skier, the course running on ahead (the reference frame).
       const speed = me.motion.v
-      const back = portrait ? 6.6 : 5.6
-      const up = portrait ? 3.3 : 2.5
-      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.6 : 1.4).add(new Vector3(0, up, 0))
-      look = root.clone().addScaledVector(fwd, 5).add(new Vector3(0, 0.6, 0))
-      fov += Math.max(0, speed - 8) * 1.4
-      rate = 9
+      const back = portrait ? 3.9 : 2.25
+      const up = portrait ? 2.1 : 1.5
+      // Look along the track a few metres ahead, so curves open up in front of the skier.
+      const ahead = isLap(me.stage) ? trackPoint(me.s + 9, 0) : null
+      // Portrait is narrow: look mostly along the skier's own heading so the skier stays centred.
+      const straight = root.clone().addScaledVector(fwd, 9)
+      const aim = ahead ? new Vector3(ahead.x, ahead.y, ahead.z).lerp(straight, portrait ? 0.75 : 0) : straight
+      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : 0.55).add(new Vector3(0, up, 0))
+      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.75, 0))
+      fov = (portrait ? 62 : 50) + Math.max(0, speed - 8) * 1.2
+      rate = 8
     }
     const k = 1 - Math.exp(-dt * rate)
     this.camPos.lerp(pos, k)
@@ -521,33 +525,52 @@ export class RaceView {
   }
 
   render(): void {
-    this.renderer.render(this.world.scene, this.camera)
+    this.renderer.info.reset()
+    if (this.post && this.level >= 1) {
+      this.post.scope = this.scope
+      this.post.bloom = this.level >= 3
+      this.post.render(this.renderer, this.world.scene, this.camera)
+    } else this.renderer.render(this.world.scene, this.camera)
+  }
+
+  /**
+   * Adaptive quality, 3 = best. 3: post chain with bloom, 2048 shadows, detailed trees to 52 m that cast shadows,
+   * full crowd, full pixel ratio. 2: pixel ratio x 0.75, no bloom. 1: 1024 shadows, trees cast no shadows,
+   * detailed trees to 44 m, 70 % of the crowd. 0: no post chain (plain ACES output, no MSAA), pixel ratio x 0.65,
+   * detailed trees to 34 m, 45 % of the crowd.
+   */
+  level = 3
+  private dpr = 1
+  private crowdTotal = -1
+
+  setLevel(level: number): void {
+    this.level = Math.max(0, Math.min(3, level))
+    const map = this.level >= 2 ? 2048 : 1024
+    const sun = this.world.sun
+    if (sun.shadow.mapSize.x !== map) {
+      sun.shadow.mapSize.set(map, map)
+      sun.shadow.map?.dispose()
+      sun.shadow.map = null
+    }
+    sun.shadow.radius = this.level >= 2 ? 2.5 : 1.2
+    this.world.forest.near = this.level >= 2 ? 52 : this.level === 1 ? 44 : 34
+    this.world.forest.setShadows(this.level >= 2)
+    if (this.crowdTotal < 0) this.crowdTotal = this.world.crowd.count
+    this.world.crowd.count = Math.round(this.crowdTotal * (this.level >= 2 ? 1 : this.level === 1 ? 0.7 : 0.45))
+    this.resize(this.width, this.height, this.dpr)
+  }
+
+  /** The range marker on screen: where the range entry is and how far it is along the course (metres), while the next lap end is a range. */
+  rangeMarker(race: Race): (Projected & { metres: number }) | null {
+    const me = player(race)
+    if (!isLap(me.stage) || me.stage >= 6 || race.clock < 0) return null
+    const metres = LAP_LENGTH - me.s
+    const p = this.toScreen(RANGE_MARK)
+    const inFront = RANGE_MARK.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new Vector3())) > 0
+    return { ...p, visible: p.visible && inFront, metres }
   }
 
   info(): { calls: number; triangles: number } {
     return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles }
   }
-}
-
-/** Bakes a posed skinned rig into a static geometry with vertex colours, in the rig root's frame. */
-function bake(rig: Rig): BufferGeometry {
-  rig.root.updateMatrixWorld(true)
-  const mesh = rig.mesh
-  const src = mesh.geometry
-  const n = src.attributes.position.count
-  const out = new Float32Array(n * 3)
-  const p = new Vector3()
-  const toRoot = new Matrix4().copy(rig.root.matrixWorld).invert().multiply(mesh.matrixWorld)
-  for (let i = 0; i < n; i++) {
-    p.fromBufferAttribute(src.attributes.position, i)
-    mesh.applyBoneTransform(i, p)
-    p.applyMatrix4(toRoot)
-    out.set([p.x, p.y, p.z], i * 3)
-  }
-  const geo = new BufferGeometry()
-  geo.setAttribute('position', new Float32BufferAttribute(out, 3))
-  geo.setAttribute('color', src.attributes.color.clone())
-  if (src.index) geo.setIndex(src.index.clone())
-  geo.computeVertexNormals()
-  return geo
 }

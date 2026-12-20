@@ -9,10 +9,12 @@ export interface Save {
   races: number
   locale: Locale | null
   sound: boolean
+  /** Adaptive render quality the device settled on (3 best … 0), null until measured. */
+  quality: number | null
 }
 
 const KEY = 'whitebeat.v1'
-export const NEW_SAVE: Save = { version: 1, coins: 0, best: null, races: 0, locale: null, sound: true }
+export const NEW_SAVE: Save = { version: 1, coins: 0, best: null, races: 0, locale: null, sound: true, quality: null }
 
 export function loadSave(): Save {
   const raw = localStorage.getItem(KEY)

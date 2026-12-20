@@ -40,6 +40,44 @@ export function stride(cycle: number, drive: number, lean: number): Pose {
   }
 }
 
+/**
+ * Skating (V2): each half of the cycle one leg pushes out to the side while the body rides the other ski, and
+ * the arms double-pole with every leg push. `cycle` 0 … 1 covers a left and a right push; `drive` is effort,
+ * `lean` the climb (more forward lean, shorter glide).
+ */
+export function skate(cycle: number, drive: number, lean: number): Pose {
+  const a = Math.sin(cycle * Math.PI * 2)
+  const pole = Math.sin(cycle * Math.PI * 4 + 0.6)
+  const k = 0.45 + 0.55 * drive
+  const pushL = Math.max(0, a) * k
+  const pushR = Math.max(0, -a) * k
+  // Poles: arms forward and high (pole plant), then pulled down past the hips.
+  const reach = -0.55 - 0.75 * Math.max(0, pole) * k + 0.55 * Math.max(0, -pole) * k
+  const crunch = 0.1 + 0.22 * Math.max(0, -pole) * k
+  return {
+    lie: 0,
+    turn: 0,
+    bones: {
+      Hips: [0.46 + lean * 0.7 + crunch * 0.45, 0.12 * a * k, -0.1 * a * k],
+      Abdomen: [0.05 + crunch * 0.3, 0, 0.04 * a * k],
+      Torso: [0.03 + crunch * 0.2, -0.06 * a * k, 0],
+      Neck: [-0.38 - lean * 0.6 - crunch, 0, 0],
+      Head: [-0.12, 0, 0],
+      UpperArmL: [reach, 0, 0.2],
+      UpperArmR: [reach, 0, -0.2],
+      LowerArmL: [-0.55 + Math.max(0, -pole) * 0.35, 0, 0],
+      LowerArmR: [-0.55 + Math.max(0, -pole) * 0.35, 0, 0],
+      // The pushing leg goes out and back, nearly straight; the gliding leg is bent under the body.
+      UpperLegL: [-0.6 + pushL * 0.6, -0.12, 0.02 + pushL * 0.36],
+      UpperLegR: [-0.6 + pushR * 0.6, 0.12, -0.02 - pushR * 0.36],
+      LowerLegL: [0.95 - pushL * 0.7, 0, 0],
+      LowerLegR: [0.95 - pushR * 0.7, 0, 0],
+      FootL: [0, 0, 0],
+      FootR: [0, 0, 0],
+    },
+  }
+}
+
 /** Downhill tuck: deep knees, chest on the thighs, fists forward, poles under the arms. */
 export function tuck(wobble: number): Pose {
   return {

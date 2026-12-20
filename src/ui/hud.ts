@@ -1,28 +1,89 @@
 import { HEART, LAPS, RANGE, RING } from '../game/logic/config.ts'
 import { FINISHED, gapToNext, isLap, isPenalty, isRange, lapOf, placeOf, player, type Race, type RaceEvent } from '../game/logic/race.ts'
 import { breathFactor } from '../game/logic/shooting.ts'
-import { sectionAt } from '../game/logic/track.ts'
+import { heightAt, LAP_LENGTH, planAt, sectionAt } from '../game/logic/track.ts'
 import type { RaceView } from '../game/render3d/view.ts'
-import { t } from '../i18n/i18n.ts'
+import { locale, t } from '../i18n/i18n.ts'
 
 /**
- * The race HUD in the DOM. Everything a sound would say is shown: the heart pulses at its rate and changes
- * shape cues by zone, the stride ring closes under the skier, the scope rim flashes on each heartbeat,
- * hits turn pips white, misses show a crossed pip and penalty flags.
+ * The race HUD in the DOM, laid out like a TV/game overlay: discipline, time and place top left; the course map
+ * with the elevation profile top right; speed gauge, energy and heart rate bottom left; course progress and the
+ * shooting rows bottom right; an in-world marker for the range. Everything a sound would say is shown: the heart
+ * pulses at its rate, the stride ring closes under the skier, the scope rim flashes on each heartbeat, hits turn
+ * dots white and misses red (crossed).
  */
 
+/** The prototype's 900 m race is shown as a 7.5 km sprint: distances and heights in the HUD use the same scale, so gradients stay true. */
+export const DISPLAY_SCALE = 7500 / (LAPS * LAP_LENGTH)
+const BASE_ALTITUDE = 1480
+
+const HAND = `<svg viewBox="0 0 64 64"><path d="M26 30V10a5 5 0 0 1 10 0v16l2-.5a5 5 0 0 1 6 3.4l.4 1.3 2.4-.4a5 5 0 0 1 5.6 4.6l.6 8.2c.4 6-1.4 11-5 15H28c-3-3-7-8-9.6-12.6l-4.4-7.6a4.6 4.6 0 0 1 7.4-5.3L26 37z" fill="#fff" stroke="#0a1a33" stroke-width="2.4" stroke-linejoin="round"/></svg><span class="press"></span>`
+const ICON_SHOOTER = `<svg viewBox="0 0 40 40" aria-hidden="true"><g fill="currentColor"><circle cx="15" cy="7" r="4"/><path d="M11 12h8l3 9-2 1-1 17h-4l-1-12-3 12H7l3-17-3-6z"/><path d="M15 14l18-3 .5 2.2-18 3z"/></g></svg>`
+const ICON_WATCH = `<svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.6"><circle cx="16" cy="18" r="11"/><path d="M16 18V11M12 3h8M25 8l2-2" stroke-linecap="round"/></g></svg>`
+const ICON_PODIUM = `<svg viewBox="0 0 36 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M12 14h12v15H12zM2 20h10v9H2zM24 23h10v6H24z"/><path d="M18 3l1.6 3.3 3.6.5-2.6 2.5.6 3.6L18 11.2l-3.2 1.7.6-3.6-2.6-2.5 3.6-.5z" fill="currentColor" stroke="none"/></g></svg>`
+const ICON_FLAG = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 30V3" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M7 4h20v14H7z" fill="#fff"/><g fill="#0a1a33"><path d="M7 4h5v4.7H7zM17 4h5v4.7h-5zM12 8.7h5v4.6h-5zM22 8.7h5v4.6h-5zM7 13.3h5V18H7zM17 13.3h5V18h-5z"/></g></svg>`
+const ICON_TARGET = `<svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="6.5"/></g><circle cx="16" cy="16" r="2.4" fill="currentColor"/></svg>`
 const HEART_PATH = 'M17 30 C17 30 3 21 3 11.5 C3 6.5 7 3 11 3 C13.8 3 15.8 4.6 17 6.6 C18.2 4.6 20.2 3 23 3 C27 3 31 6.5 31 11.5 C31 21 17 30 17 30 Z'
-const HAND = `<svg viewBox="0 0 64 64"><path d="M26 30V10a5 5 0 0 1 10 0v16l2-.5a5 5 0 0 1 6 3.4l.4 1.3 2.4-.4a5 5 0 0 1 5.6 4.6l.6 8.2c.4 6-1.4 11-5 15H28c-3-3-7-8-9.6-12.6l-4.4-7.6a4.6 4.6 0 0 1 7.4-5.3L26 37z" fill="#fff" stroke="#0f1d36" stroke-width="2.4" stroke-linejoin="round"/></svg><span class="press"></span>`
+
+/** Gauge arc: 270° sweep, radius 44 in a 100 × 100 box. */
+const GAUGE_LEN = 2 * Math.PI * 44 * 0.75
+const MAX_KMH = 40
+
+function courseMap(): { path: string; profile: string; fill: string; hi: number; lo: number } {
+  const pts: { x: number; z: number }[] = []
+  for (let s = 0; s <= LAP_LENGTH; s += 3) pts.push(planAt(s))
+  const xs = pts.map((p) => p.x)
+  const zs = pts.map((p) => p.z)
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minZ = Math.min(...zs)
+  const maxZ = Math.max(...zs)
+  const scale = Math.min(180 / (maxX - minX), 74 / (maxZ - minZ))
+  const ox = 100 - ((minX + maxX) / 2) * scale
+  const oz = 44 - ((minZ + maxZ) / 2) * scale
+  MAP = { scale, ox, oz }
+  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${(ox + p.x * scale).toFixed(1)} ${(oz + p.z * scale).toFixed(1)}`).join('') + 'Z'
+  const hs: number[] = []
+  for (let s = 0; s <= LAP_LENGTH; s += 5) hs.push(heightAt(s))
+  const lo = Math.min(...hs)
+  const hi = Math.max(...hs)
+  const prof = hs.map((h, i) => `${(i / (hs.length - 1)) * 200} ${(34 - ((h - lo) / (hi - lo)) * 26).toFixed(1)}`)
+  return { path, profile: `M${prof.join(' L')}`, fill: `M0 38 L${prof.join(' L')} L200 38Z`, hi, lo }
+}
+
+let MAP = { scale: 1, ox: 0, oz: 0 }
+
+function fmt(n: number, digits: number): string {
+  const s = n.toFixed(digits)
+  return locale() === 'cs' ? s.replace('.', ',') : s
+}
+
+function altitude(h: number, lo: number): string {
+  const m = Math.round(BASE_ALTITUDE + (h - lo) * DISPLAY_SCALE)
+  return `${String(m).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009')} m`
+}
 
 export class Hud {
   readonly root: HTMLElement
   private readonly heart: HTMLElement
   private readonly heartIcon: SVGElement
   private readonly bpm: HTMLElement
+  private readonly hrBar: HTMLElement
+  private readonly energy: HTMLElement
+  private readonly speed: HTMLElement
+  private readonly gauge: SVGCircleElement
   private readonly clock: HTMLElement
   private readonly laps: HTMLElement
   private readonly place: HTMLElement
   private readonly gap: HTMLElement
+  private readonly dist: HTMLElement
+  private readonly distBar: HTMLElement
+  private readonly rows: HTMLElement
+  private readonly me: SVGCircleElement
+  private readonly rivals: SVGGElement
+  private readonly profileDot: SVGCircleElement
+  private readonly marker: HTMLElement
+  private readonly markerDist: HTMLElement
   private readonly ring: HTMLElement
   private readonly ringClosing: SVGCircleElement
   private readonly streak: SVGTextElement
@@ -37,31 +98,62 @@ export class Hud {
   private readonly pips: HTMLElement
   private readonly wind: HTMLElement
   readonly pauseButton: HTMLButtonElement
+  private readonly profileLo: number
+  private readonly profileHi: number
   private beatClock = 0
   private lastCount = 99
   private perfects = 0
   private tucked = false
   private lastStage = -1
+  private lastRows = ''
 
   constructor(root: HTMLElement) {
     this.root = root
+    const map = courseMap()
+    this.profileLo = map.lo
+    this.profileHi = map.hi
     root.innerHTML = `
-      <div class="top">
-        <div class="heart panel" data-testid="heart" data-zone="calm">
-          <svg viewBox="0 0 34 34" aria-hidden="true"><path class="icon" d="${HEART_PATH}"/></svg>
-          <div><div><span class="bpm num" data-testid="bpm">0</span> <span class="unit">${t('hud.bpm')}</span></div><div class="zone" aria-hidden="true"><i></i><i></i><i></i></div></div>
+      <div class="hcard race-card">
+        <div class="disc">${ICON_SHOOTER}<b>${t('hud.biathlon')}</b><i>/</i><span>${t('hud.sprint', { km: fmt(7.5, 1) })}</span></div>
+        <div class="line">
+          <span class="ico">${ICON_WATCH}</span><span class="time num" data-testid="clock">0:00.0</span>
+          <span class="sep"></span>
+          <span class="ico">${ICON_PODIUM}</span><span class="pos num" data-testid="place">–</span>
+          <span class="gap num" data-testid="gap"></span>
         </div>
-        <div class="clock panel"><div class="time num" data-testid="clock">0:00.0</div><div class="laps" data-testid="laps"></div></div>
-        <div class="place panel"><div class="pos num" data-testid="place">–</div><div class="gap num" data-testid="gap"></div></div>
+        <div class="laps" data-testid="laps"></div>
       </div>
+      <div class="hcard map-card" aria-hidden="true">
+        <svg class="map" viewBox="0 0 200 88"><path class="course" d="${map.path}"/><path class="course-hi" d="${map.path}"/><g class="rivals"></g><circle class="me-halo" r="7"/><circle class="me" r="4.2"/></svg>
+        <div class="profile">
+          <div class="alt"><span>${altitude(map.hi, map.lo)}</span><span>${altitude(map.lo, map.lo)}</span></div>
+          <svg viewBox="0 0 200 38" preserveAspectRatio="none"><path class="fill" d="${map.fill}"/><path class="line" d="${map.profile}"/><circle class="dot" r="3"/></svg>
+        </div>
+      </div>
+      <div class="vitals">
+        <div class="gauge"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="44"/><circle class="value" cx="50" cy="50" r="44"/></svg><div class="read"><b class="num speed">0.0</b><span>km/h</span></div></div>
+        <div class="hcard bars">
+          <div class="label">${t('hud.energy')}</div>
+          <div class="bar energy"><i></i></div>
+          <div class="heart" data-testid="heart" data-zone="calm"><svg viewBox="0 0 34 34" aria-hidden="true"><path class="icon" d="${HEART_PATH}"/></svg><span class="label">${t('hud.hr')}</span><b class="bpm num" data-testid="bpm">0</b></div>
+          <div class="bar hr"><i></i></div>
+        </div>
+      </div>
+      <div class="hcard progress-card">
+        <div class="dist"><span class="ico">${ICON_FLAG}</span><b class="num" data-testid="distance"></b></div>
+        <div class="track-bar"><i></i></div>
+        <div class="label shoot">${t('hud.shooting')}</div>
+        <div class="rows" data-testid="shooting"></div>
+      </div>
+      <div class="range-marker" data-testid="range-marker" hidden><div class="tag"><span class="ico">${ICON_TARGET}</span><div><b>${t('hud.range')}</b><small class="num"></small></div></div><div class="arrow"></div></div>
       <div class="ring" data-testid="ring" hidden>
         <svg viewBox="0 0 150 150"><circle class="target" cx="75" cy="75" r="30"/><circle class="closing" cx="75" cy="75" r="70"/><text class="streak" x="75" y="132" text-anchor="middle"></text></svg>
       </div>
       <div class="tuck" data-testid="tuck" hidden><span>⌄</span><span>⌄</span><span>⌄</span></div>
-      <div class="banner panel" data-testid="penalty" hidden></div>
+      <div class="banner hcard" data-testid="penalty" hidden></div>
       <div class="scope" data-testid="scope">
         <div class="mask"></div><div class="rim"></div>
-        <div class="cross"><svg viewBox="0 0 120 120"><line class="hair" x1="0" y1="60" x2="44" y2="60"/><line class="hair" x1="76" y1="60" x2="120" y2="60"/><line class="hair" x1="60" y1="0" x2="60" y2="44"/><line class="hair" x1="60" y1="76" x2="60" y2="120"/><circle class="dot" cx="60" cy="60" r="16"/><circle class="breath" cx="60" cy="60" r="24" stroke-dasharray="0 999"/></svg></div>
+        <div class="cross"><svg viewBox="0 0 120 120"><circle class="ringsight" cx="60" cy="60" r="20"/><line class="hair" x1="0" y1="60" x2="36" y2="60"/><line class="hair" x1="84" y1="60" x2="120" y2="60"/><line class="hair" x1="60" y1="84" x2="60" y2="120"/><circle class="breath" cx="60" cy="60" r="27" stroke-dasharray="0 999"/></svg></div>
         <div class="pips" data-testid="targets"></div>
         <div class="wind" data-testid="wind"></div>
       </div>
@@ -72,10 +164,22 @@ export class Hud {
     this.heart = q('.heart')
     this.heartIcon = q('.heart svg')
     this.bpm = q('.bpm')
-    this.clock = q('.clock .time')
+    this.hrBar = q('.bar.hr i')
+    this.energy = q('.bar.energy i')
+    this.speed = q('.gauge .speed')
+    this.gauge = q('.gauge .value')
+    this.clock = q('.race-card .time')
     this.laps = q('.laps')
-    this.place = q('.place .pos')
-    this.gap = q('.place .gap')
+    this.place = q('.race-card .pos')
+    this.gap = q('.race-card .gap')
+    this.dist = q('.progress-card .dist b')
+    this.distBar = q('.track-bar i')
+    this.rows = q('.rows')
+    this.me = q('.map .me')
+    this.rivals = q('.map .rivals')
+    this.profileDot = q('.profile .dot')
+    this.marker = q('.range-marker')
+    this.markerDist = q('.range-marker small')
     this.ring = q('.ring')
     this.ringClosing = q('.ring .closing')
     this.streak = q('.ring .streak')
@@ -91,6 +195,7 @@ export class Hud {
     this.wind = q('.scope .wind')
     this.pauseButton = q('.pause-button')
     this.pips.innerHTML = '<i></i><i></i><i></i><i></i><i></i>'
+    this.gauge.setAttribute('stroke-dasharray', `0 999`)
   }
 
   reset(): void {
@@ -98,6 +203,7 @@ export class Hud {
     this.tucked = false
     this.lastCount = 99
     this.lastStage = -1
+    this.lastRows = ''
     this.countdown.innerHTML = ''
   }
 
@@ -138,13 +244,23 @@ export class Hud {
   update(race: Race, view: RaceView, dt: number): void {
     const me = player(race)
     const m = me.motion
-    // Heart: pulse at its own rate, zone by band (colour plus a hatched red band and a shake in the red).
+    // Heart: pulse at its own rate; the bar and the zone (colour plus a hatched bar and a shake in the red).
     this.beatClock += (dt * m.hr) / 60
     const phase = this.beatClock % 1
-    const pulse = 1 + Math.exp(-phase * 9) * 0.22
+    const pulse = 1 + Math.exp(-phase * 9) * 0.25
     this.heartIcon.style.transform = `scale(${pulse.toFixed(3)})`
     this.bpm.textContent = String(Math.round(m.hr))
     this.heart.dataset.zone = m.hr >= HEART.red ? 'red' : m.hr >= HEART.calm ? 'race' : 'calm'
+    this.hrBar.parentElement!.dataset.zone = this.heart.dataset.zone
+    this.hrBar.style.width = `${Math.max(4, Math.min(100, ((m.hr - 60) / (HEART.max - 60)) * 100)).toFixed(1)}%`
+    // Energy: drains in the red zone and with the acid that builds there, refills while calm.
+    const energy = Math.max(0.05, Math.min(1, 1 - Math.max(0, m.hr - HEART.calm) / (HEART.max - HEART.calm) * 0.55 - (m.red / HEART.acidAfter) * 0.4))
+    this.energy.style.width = `${(energy * 100).toFixed(1)}%`
+    this.energy.parentElement!.toggleAttribute('data-low', energy < 0.35)
+    // Speed gauge.
+    const kmh = race.clock < 0 || isRange(me.stage) ? 0 : m.v * 3.6
+    this.speed.textContent = fmt(kmh, 1)
+    this.gauge.setAttribute('stroke-dasharray', `${(Math.min(1, kmh / MAX_KMH) * GAUGE_LEN).toFixed(1)} 999`)
     // Clock, laps and range marks.
     const clock = Math.max(0, me.finishTime ?? race.clock)
     this.clock.textContent = formatTime(clock)
@@ -155,18 +271,62 @@ export class Hud {
         const now = lapOf(me.stage) === lap && me.stage !== FINISHED
         const done = me.stage === FINISHED || lapOf(me.stage) > lap || (lapOf(me.stage) === lap && !isLap(me.stage))
         marks.push(`<i data-state="${now && isLap(me.stage) ? 'now' : done ? 'done' : ''}"></i>`)
-        if (lap < LAPS) marks.push(`<b data-state="${me.stage > lap * 3 - 2 ? 'done' : ''}"></b>`)
       }
       this.laps.innerHTML = marks.join('')
       this.laps.setAttribute('aria-label', t('hud.lap', { n: lapOf(me.stage), total: LAPS }))
     }
     const place = placeOf(race, me)
-    this.place.innerHTML = `${place}<small>/${race.racers.length}</small>`
+    this.place.innerHTML = `${place}<small> / ${race.racers.length}</small>`
     const gap = race.clock > 2 ? gapToNext(race) : null
     if (gap === null) this.gap.textContent = ''
     else {
-      this.gap.textContent = `${gap >= 0 ? '+' : '−'}${Math.abs(gap).toFixed(1)}`
+      this.gap.textContent = `${gap >= 0 ? '+' : '−'}${fmt(Math.abs(gap), 1)}`
       this.gap.toggleAttribute('data-ahead', gap < 0)
+    }
+    // Distance along the race (shown on the sprint scale).
+    const lapsDone = Math.floor(Math.min(me.stage, 6) / 3)
+    const along = me.stage === FINISHED ? LAPS * LAP_LENGTH : lapsDone * LAP_LENGTH + (isLap(me.stage) ? Math.max(0, me.s) : LAP_LENGTH)
+    this.dist.textContent = `${fmt((along * DISPLAY_SCALE) / 1000, 1)} / ${fmt(7.5, 1)} km`
+    this.distBar.style.width = `${((along / (LAPS * LAP_LENGTH)) * 100).toFixed(1)}%`
+    // Shooting rows: one per bout, five dots each.
+    const rowsKey = JSON.stringify(me.bouts) + (me.range ? me.range.bout.shots.map((s) => (s.hit ? 1 : 0)).join('') : '')
+    if (rowsKey !== this.lastRows) {
+      this.lastRows = rowsKey
+      const rows: string[] = []
+      for (let b = 0; b < 2; b++) {
+        const shots: (boolean | null)[] = me.bouts[b] ? me.bouts[b].slice() : me.range && b === me.bouts.length ? [0, 1, 2, 3, 4].map((j) => me.range!.bout.shots.find((s) => s.target === j)?.hit ?? null) : [null, null, null, null, null]
+        while (shots.length < 5) shots.push(null)
+        rows.push(`<div class="row"><span class="n">${b + 1}</span>${shots.map((h) => `<i data-state="${h === null ? '' : h ? 'hit' : 'miss'}"></i>`).join('')}</div>`)
+      }
+      this.rows.innerHTML = rows.join('')
+    }
+    // Course map: everyone's position on the loop, the player highlighted; the profile dot.
+    const lapS = isLap(me.stage) ? ((me.s % LAP_LENGTH) + LAP_LENGTH) % LAP_LENGTH : isRange(me.stage) || isPenalty(me.stage) ? LAP_LENGTH - 0.01 : 0
+    const p = planAt(lapS)
+    this.me.setAttribute('cx', (MAP.ox + p.x * MAP.scale).toFixed(1))
+    this.me.setAttribute('cy', (MAP.oz + p.z * MAP.scale).toFixed(1))
+    const halo = this.me.previousElementSibling as SVGCircleElement
+    halo.setAttribute('cx', this.me.getAttribute('cx')!)
+    halo.setAttribute('cy', this.me.getAttribute('cy')!)
+    if (this.rivals.childElementCount !== race.racers.length - 1) this.rivals.innerHTML = race.racers.slice(1).map(() => '<circle r="2.4"/>').join('')
+    race.racers.slice(1).forEach((r, i) => {
+      const rs = isLap(r.stage) ? ((r.s % LAP_LENGTH) + LAP_LENGTH) % LAP_LENGTH : r.stage === FINISHED ? 0 : LAP_LENGTH - 0.01
+      const rp = planAt(rs)
+      const dot = this.rivals.children[i] as SVGCircleElement
+      dot.setAttribute('cx', (MAP.ox + rp.x * MAP.scale).toFixed(1))
+      dot.setAttribute('cy', (MAP.oz + rp.z * MAP.scale).toFixed(1))
+    })
+    this.profileDot.setAttribute('cx', ((lapS / LAP_LENGTH) * 200).toFixed(1))
+    this.profileDot.setAttribute('cy', (34 - ((heightAt(lapS) - this.profileLo) / (this.profileHi - this.profileLo)) * 26).toFixed(1))
+    // The range marker over the range entry while it lies ahead.
+    const mark = view.rangeMarker(race)
+    const showMark = !!mark && mark.visible && mark.metres < 140 && view.scopeAmount === 0 && mark.x > 60 && mark.x < innerWidth - 60 && mark.y > 120
+    this.marker.hidden = !showMark
+    if (showMark && mark) {
+      const x = Math.max(90, Math.min(innerWidth - 90, mark.x))
+      const y = Math.max(150, Math.min(innerHeight * 0.55, mark.y))
+      this.marker.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
+      this.markerDist.textContent = `${Math.round((mark.metres * DISPLAY_SCALE) / 10) * 10} m`
     }
     // Countdown numbers.
     if (race.clock < 0) {
@@ -193,7 +353,7 @@ export class Hud {
     this.tuck.hidden = !(skiing && m.tuck)
     if (skiing && m.tuck) {
       this.tucked = true
-      this.tuck.style.transform = `translate(${anchor.feet.x.toFixed(1)}px, ${(anchor.feet.y + 18).toFixed(1)}px)`
+      this.tuck.style.transform = `translate(${anchor.feet.x.toFixed(1)}px, ${(anchor.feet.y - 30).toFixed(1)}px)`
     }
     // Penalty flags.
     if (isPenalty(me.stage)) {
@@ -204,6 +364,7 @@ export class Hud {
     // The scope.
     const scopeOn = view.scopeAmount > 0.6 && isRange(me.stage)
     this.scope.toggleAttribute('data-on', scopeOn)
+    this.root.toggleAttribute('data-scope', scopeOn)
     if (isRange(me.stage)) {
       const bout = me.range!.bout
       Array.from(this.pips.children).forEach((pip, j) => {
@@ -214,10 +375,10 @@ export class Hud {
       const arrow = bout.wind === 0 ? '' : `<svg viewBox="0 0 30 22"><path d="${bout.wind > 0 ? 'M2 11h20M15 4l8 7-8 7' : 'M28 11H8M15 4l-8 7 8 7'}" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`
       this.wind.innerHTML = `<span>${t('hud.wind')}</span>${arrow}<span class="num">${clicks === 0 ? '0' : clicks}</span>`
       this.wind.dataset.wind = String(bout.wind)
-      // Breath: the ring fills while the breath is held, green while calm, dashed red when held too long.
+      // Breath: the ring fills while the breath is held, cyan while calm, dashed red when held too long.
       const held = bout.held
       const frac = Math.min(1, held / RANGE.breath.hold)
-      const len = 2 * Math.PI * 24
+      const len = 2 * Math.PI * 27
       this.breath.setAttribute('stroke-dasharray', `${(frac * len).toFixed(1)} ${len.toFixed(1)}`)
       this.cross.toggleAttribute('data-long', held > RANGE.breath.hold || breathFactor(held) > 1)
     }
