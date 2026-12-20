@@ -104,7 +104,7 @@ export const RANGE = {
   kick: 1.9,
   kickTau: 0.11,
   /** Posture: prone is steadier, standing sways more and feels more wind. */
-  prone: { sway: 0.5, wind: 0.6 },
+  prone: { sway: 0.32, wind: 0.6 },
   standing: { sway: 1.6, wind: 1.3 },
   /** Holding the breath: the sway shrinks to `low` over `settle`, holds until `hold`, then grows to `high` by `burst`. */
   breath: { settle: 0.9, low: 0.4, hold: 3.6, high: 1.9, burst: 6.5 },

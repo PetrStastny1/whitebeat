@@ -1,0 +1,100 @@
+import { expect, test, type Page } from '@playwright/test'
+
+type Hooks = {
+  whitebeat: {
+    race: () => {
+      clock: number
+      control: { presses: number; ring: number; autos: number }
+      racers: { stage: number; s: number; hits: number; motion: { v: number; hr: number; tuck: boolean }; range: { step: string; bout: { shots: { hit: boolean }[]; hits: boolean[]; posture: string; held: number } } | null }[]
+    }
+    mode: () => string
+    toLapEnd: (lap: number) => void
+    fastForward: (s: number) => void
+  }
+}
+const hooks = (page: Page) => page.evaluate(() => (window as unknown as Hooks).whitebeat.race())
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()))
+  return errors
+}
+
+test('title → race: countdown, taps and holds ski, the heart shows on the HUD', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.addInitScript(() => localStorage.clear())
+  await page.goto('/?test&lang=en&seed=5')
+  await expect(page.getByTestId('title')).toBeVisible({ timeout: 30_000 })
+  await page.getByTestId('play').click()
+  await expect(page.getByTestId('clock')).toBeVisible()
+  // The gun goes after the 3-2-1.
+  await expect.poll(async () => (await hooks(page)).clock, { timeout: 10_000 }).toBeGreaterThan(0.2)
+  await expect(page.getByTestId('ring')).toBeVisible()
+  // Taps push; holding strides by itself.
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.down('Space')
+    await page.waitForTimeout(80)
+    await page.keyboard.up('Space')
+    await page.waitForTimeout(450)
+  }
+  expect((await hooks(page)).control.presses).toBeGreaterThanOrEqual(6)
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(2500)
+  await page.keyboard.up('Space')
+  const race = await hooks(page)
+  expect(race.control.autos).toBeGreaterThan(0)
+  expect(race.racers[0].s).toBeGreaterThan(-5)
+  expect(race.racers[0].motion.v).toBeGreaterThan(2)
+  const bpm = Number(await page.getByTestId('bpm').textContent())
+  expect(bpm).toBeGreaterThan(60)
+  await expect(page.getByTestId('heart')).toHaveAttribute('data-zone', /calm|race|red/)
+  // Pause and resume.
+  await page.keyboard.press('KeyP')
+  await expect(page.getByTestId('pause')).toBeVisible()
+  await page.getByTestId('resume').click()
+  await expect(page.getByTestId('pause')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('the range: the scope opens, hold-and-release shoots, hits turn targets white, misses send to the penalty loop, then the results', async ({ page }) => {
+  const errors = watchErrors(page)
+  await page.addInitScript(() => localStorage.clear())
+  await page.goto('/?test&lang=cs&seed=5')
+  await page.getByTestId('play').click()
+  await expect.poll(async () => (await hooks(page)).clock, { timeout: 10_000 }).toBeGreaterThan(0.1)
+  await page.evaluate(() => (window as unknown as Hooks).whitebeat.toLapEnd(1))
+  await expect.poll(async () => (await hooks(page)).racers[0].range?.step ?? '', { timeout: 10_000 }).toBe('shoot')
+  await expect(page.getByTestId('scope')).toHaveAttribute('data-on', '', { timeout: 5000 })
+  await expect(page.getByTestId('targets').locator('i')).toHaveCount(5)
+  await expect(page.getByTestId('wind')).toContainText('Vítr')
+  // Five shots: hold the breath a moment, release.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.down('Space')
+    await page.waitForTimeout(1100)
+    await page.keyboard.up('Space')
+    await page.waitForTimeout(550)
+  }
+  await expect.poll(async () => (await hooks(page)).racers[0].stage, { timeout: 10_000 }).toBeGreaterThanOrEqual(2)
+  const after = await hooks(page)
+  const hits = after.racers[0].hits
+  expect(hits).toBeGreaterThanOrEqual(0)
+  expect(hits).toBeLessThanOrEqual(5)
+  // Misses mean a penalty loop with its flags; a clean bout skips it.
+  if (hits < 5) await expect(page.getByTestId('penalty')).toBeVisible()
+  // Jump to the end of the race: the results show time, place, hits and coins.
+  await page.evaluate(() => {
+    const w = (window as unknown as Hooks).whitebeat
+    w.fastForward(20)
+    w.toLapEnd(3)
+  })
+  await expect(page.getByTestId('results')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('result-time')).toHaveText(/^\d+:\d\d\.\d$/)
+  await expect(page.getByTestId('result-place')).toContainText('z 6')
+  await expect(page.getByTestId('result-hits')).toHaveText(/\/10$/)
+  await expect(page.getByTestId('result-coins')).toHaveText(/^\+\d+$/)
+  await page.getByTestId('again').click()
+  await expect(page.getByTestId('results')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as Hooks).whitebeat.mode())).toBe('race')
+  expect(errors).toEqual([])
+})

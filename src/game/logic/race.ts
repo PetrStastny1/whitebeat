@@ -61,6 +61,8 @@ export interface Racer {
   cleanBouts: number
   /** Rivals: the effort they are easing towards. */
   pacing: number
+  /** Hits of each finished bout, target by target. */
+  bouts: boolean[][]
 }
 
 export interface PlayerControl {
@@ -118,11 +120,11 @@ export interface Input {
 export const NO_INPUT: Input = { down: false, pressed: false, released: false, swipe: 0, aimDx: 0, aimDy: 0 }
 
 const RIVALS: { name: string; bib: number; pace: Pace }[] = [
-  { name: 'Strenn', bib: 3, pace: { flat: 0.95, climb: 0.9, kick: 0.06, accuracy: 0.78, shotTime: 2.6 } },
-  { name: 'Vellar', bib: 5, pace: { flat: 0.86, climb: 0.84, kick: 0.04, accuracy: 0.9, shotTime: 3.1 } },
-  { name: 'Okko', bib: 9, pace: { flat: 0.92, climb: 0.86, kick: 0.1, accuracy: 0.7, shotTime: 2.3 } },
-  { name: 'Marien', bib: 11, pace: { flat: 0.84, climb: 0.8, kick: 0.05, accuracy: 0.84, shotTime: 2.8 } },
-  { name: 'Talvi', bib: 14, pace: { flat: 0.78, climb: 0.74, kick: 0.08, accuracy: 0.76, shotTime: 2.9 } },
+  { name: 'Strenn', bib: 3, pace: { flat: 0.95, climb: 0.9, kick: 0.06, accuracy: 0.84, shotTime: 2.3 } },
+  { name: 'Vellar', bib: 5, pace: { flat: 0.86, climb: 0.84, kick: 0.04, accuracy: 0.95, shotTime: 2.8 } },
+  { name: 'Okko', bib: 9, pace: { flat: 0.92, climb: 0.86, kick: 0.1, accuracy: 0.76, shotTime: 2.0 } },
+  { name: 'Marien', bib: 11, pace: { flat: 0.84, climb: 0.8, kick: 0.05, accuracy: 0.90, shotTime: 2.5 } },
+  { name: 'Talvi', bib: 14, pace: { flat: 0.78, climb: 0.74, kick: 0.08, accuracy: 0.82, shotTime: 2.6 } },
 ]
 
 /** Start grid: staggered across the three grooves, the player at the back (there is always a groove to pass in). */
@@ -153,7 +155,7 @@ export function newRace(seed: number, rivals = RIVALS.length): Race {
 }
 
 function makeRacer(id: number, bib: number, name: string, player: boolean, grid: { s: number; lane: number }, pace: Pace): Racer {
-  return { id, bib, name, player, motion: newMotion(grid.lane), stage: 0, s: grid.s, penaltyLeft: 0, finishTime: null, hits: 0, range: null, splits: {}, pace, stride: 0, lastPush: 0, drafting: false, cleanBouts: 0, pacing: 0 }
+  return { id, bib, name, player, motion: newMotion(grid.lane), stage: 0, s: grid.s, penaltyLeft: 0, finishTime: null, hits: 0, range: null, splits: {}, pace, stride: 0, lastPush: 0, drafting: false, cleanBouts: 0, pacing: 0, bouts: [] }
 }
 
 export const player = (race: Race): Racer => race.racers[0]
@@ -351,6 +353,7 @@ function rangeStep(race: Race, r: Racer, dt: number, input: Input): void {
   } else if (visit.step === 'leave' && visit.timer <= 0) {
     const misses = 5 - boutHits(visit.bout)
     r.hits += 5 - misses
+    r.bouts.push([...visit.bout.hits])
     r.range = null
     m.v = 2.5
     if (misses > 0) {
