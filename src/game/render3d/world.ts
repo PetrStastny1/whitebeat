@@ -229,12 +229,13 @@ function range(scene: Scene): Boards {
   rail.position.set(RANGE_X, 0.6, MAT_Z + 2.1)
   rail.castShadow = true
   group.add(rail)
-  // The snow berm behind the targets: a long rounded mound (snow shader via the terrain-like material).
-  const berm = new Mesh(new CylinderGeometry(5, 5, 30, 24, 1, false, 0, Math.PI), new MeshLambertMaterial({ color: '#f6f8fd' }))
+  // The snow berm behind the targets: a long low mound across all lanes, in the valley's snow.
+  const bermGeo = new CylinderGeometry(5, 5, 34, 32, 1)
+  bermGeo.setAttribute('color', new Float32BufferAttribute(new Float32Array(bermGeo.attributes.position.count * 3).fill(0.97), 3))
+  const berm = new Mesh(bermGeo, valleySnow('low'))
   berm.rotation.z = Math.PI / 2
-  berm.rotation.y = Math.PI / 2
-  berm.scale.set(1, 1, 0.5)
-  berm.position.set(RANGE_X, -0.8, BOARD_Z + 4.5)
+  berm.scale.set(1, 1, 0.55)
+  berm.position.set(RANGE_X, -3.1, BOARD_Z + 3.2)
   berm.receiveShadow = true
   group.add(berm)
   // Target bank: a dark steel housing with a white face per lane, numbers above, snow on top.

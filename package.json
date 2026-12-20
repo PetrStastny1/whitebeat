@@ -11,7 +11,8 @@
     "lint": "oxlint --deny-warnings src e2e tools",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:e2e": "playwright test",
-    "sim": "node tools/sim.ts"
+    "sim": "node tools/sim.ts",
+    "assets": "python3 -I tools/assets.py"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

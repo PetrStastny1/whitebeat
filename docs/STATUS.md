@@ -22,6 +22,29 @@
 - Gaps vs the reference: no photo/HDRI/PBR assets (Poly Haven blocked by the network allow-list), stylised
   low-poly athlete and crowd, trees read as stylised, the scope view is plain, real GPU fps unmeasured.
 
+## Branch `assets` (2026-12-20): real assets
+
+- Local branch from `look`, nothing pushed or deployed. Frames: `/mnt/user-data/outputs/whitebeat-assets-1..3.jpg`
+  (1672×941: skiing like the reference, stadium approach, range), `whitebeat-assets-portrait.jpg` (390×844 @2×),
+  `whitebeat-assets-vs-ref.jpg`. Capture: `node tools/capture/look.ts <url> <out> w h 3 1:236 2:278 setup:range`
+  (now draws only the last 3 frames and waits for the full-size pictures: ~10 s a shot instead of ~3 min).
+- Scene: owner's AI mountain panorama in the sky dome (mirrored band, top blended into the sky), two treeline card
+  rings, every spruce a camera-facing sprite card that casts its silhouette shadow, 16-fan sprite crowd that bobs,
+  banner atlas on all boards and stand fronts, HDRI (Poly Haven Horn-Koppe) sky light as SH light probe + its 28°
+  sun direction (blue shade), generated corduroy normal map with classic grooves and skate scuffs, sparkle only in
+  sunlight, depth fog 45–520 m, snow berm on the range.
+- Assets: `npm run assets` (tools/assets.py) → `public/assets/*.webp`: boot set (`-lo`) 120 kB, full set 874 kB
+  fetched after the scene is up and swapped in. dist 2.3 MB (JS 207 kB gzip, athlete 0.42 MB).
+- Perf (`tools/capture/perf.ts`, software GL, dev build, stadium approach): desktop q3 102 draw calls / 168 k
+  triangles (all passes), phone q3 65 / 165 k, phone q0 82 / 153 k; capture views max 117 / 168 k. **Under the
+  budgets** (desktop 150 / 400 k, phone 120 / 250 k; before: 158 / 590 k). Game JS 0.9–1.6 ms per frame at 1× CPU.
+  Real GPU fps still unmeasured (no GPU here).
+- Checks: lint, typecheck, unit 16/16, build, e2e 2/2 (E2E_PORT 49617).
+- Gaps vs the reference: low-poly athlete and rivals (Mixamo pending), sprite trees turn with the camera and have
+  no depth up close, stands/roofs/gantry still plain boxes, no rocky banks or snow-laden bank detail as in the
+  reference, the track is wider and straighter (no curving corduroy into the stadium), sky a bit hazy above the
+  panorama, the scope view is unchanged.
+
 ## Done
 
 - Race logic (pure, deterministic, 60 Hz): 300 m loop with climbs/descents, 3 laps, prone + standing bouts, penalty loop 48 m per miss, 5 AI rivals with pacing and shooting %, drafting, lane assist, split gap, results and coins.

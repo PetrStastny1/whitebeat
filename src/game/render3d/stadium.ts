@@ -90,8 +90,8 @@ function standGeometry(spec: StandSpec, seats: Matrix4[], density: number, rng: 
   }
   // Back wall and side walls.
   const backH = 0.6 + spec.rows * rise + 1.2
-  parts.push(paint(new BoxGeometry(spec.len, backH, 0.3).translate(0, backH / 2, -spec.rows * depth), [0.16, 0.24, 0.42]))
-  for (const sx of [-1, 1]) parts.push(paint(new BoxGeometry(0.3, backH, spec.rows * depth).translate((sx * spec.len) / 2, backH / 2, (-spec.rows * depth) / 2 + depth / 2), [0.16, 0.24, 0.42]))
+  parts.push(paint(new BoxGeometry(spec.len, backH, 0.3).translate(0, backH / 2, -spec.rows * depth), [0.1, 0.12, 0.17]))
+  for (const sx of [-1, 1]) parts.push(paint(new BoxGeometry(0.3, backH, spec.rows * depth).translate((sx * spec.len) / 2, backH / 2, (-spec.rows * depth) / 2 + depth / 2), [0.1, 0.12, 0.17]))
   // Blue front board.
   parts.push(paint(new BoxGeometry(spec.len, 1.0, 0.12).translate(0, 0.5, depth * 0.6), [0.08, 0.2, 0.55]))
   if (spec.roof) {
@@ -518,7 +518,7 @@ function cabins(): Group {
 /** Start/finish gantry over the straight at x = 0, with a clock. */
 function gantry(): Group {
   const group = new Group()
-  const blue = new MeshLambertMaterial({ color: '#172a5e' })
+  const blue = new MeshLambertMaterial({ color: '#1b2547' })
   for (const z of [-4.6, 4.6]) {
     const p = new Mesh(new BoxGeometry(0.6, 5.2, 0.6), blue)
     p.position.set(0, 2.6, z)

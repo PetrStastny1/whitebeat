@@ -93,6 +93,32 @@ prototype scope. "k potvrzení" = Petr should confirm before v1.
   No better CC0 athlete was found in the reachable Quaternius/Kenney mirror (same-era low-poly figures).
 - **Measured** (`tools/capture/perf.ts`, software GL, stadium approach on lap 2, dev build): see STATUS.
 
+## 2026-12-20 — Assets (branch `assets`)
+
+- **Question:** the `look` pass hit a ceiling with procedural/low-poly assets; Petr supplied Poly Haven CC0 HDRIs
+  and his own ChatGPT pictures (panorama, treeline, spruce sheet, crowd sheet, banners).
+- **Decisions:**
+  - Pictures are processed offline by `tools/assets.py` (Python, numpy + Pillow; no new npm dependency): resize,
+    cut sheets into atlases, remove the AI cut-outs' coloured edge halos (core colours bled outwards), WebP.
+    KTX2/Basis was not used: no encoder here and WebP already gives 120 kB boot / 874 kB full. Two sizes per
+    picture; the full one loads in the background and replaces the texture in place.
+  - HDRI used for light only: SH9 of horn-koppe_snow_2k with the sun removed → `LightProbe` (Lambert materials
+    take it), turned so its sun sits at the scene's sun azimuth; its 28° elevation becomes SUN_DIR. Saturation
+    of the sky light kept at 75 % (the full deep-sky blue read violet). No HDRI pixels ship.
+  - Panorama inside the sky shader (no extra draw): mirrored band 84° wide, 0.5°–25° elevation; above it the
+    band's own top colour fades into the sky gradient. The procedural mountain mesh (42 k triangles) is gone.
+  - **All spruces are sprite cards, also near the track** (deviation from "3D trees only near the track"): side
+    by side, the low-poly 3D spruces looked like toys next to the photographic cards and broke the frame more than
+    turning cards do. The cards turn to the camera and, in the shadow pass, to the sun, so they cast their
+    silhouette (needs `shadowSide = DoubleSide`). 6 500 trees = 1 draw call, 13 k triangles. Near-track density
+    lowered so sun reaches the course between shadows.
+  - Crowd: 1 instanced draw of camera-facing cards, fan picked per instance in the shader (was ~1 000 posed
+    low-poly people). Boards: banner atlas panels on both sides of free-standing boards and on stand fronts.
+  - Snow: corduroy normal map generated at load (ridges 3.75 cm, U grooves 4 cm deep with lips, skate scuffs),
+    groove colour map from the same heights; sparkle in 1.2 cm cells, only where direct sun is the main light.
+  - Captures draw only the last frames (`captureFrame(ms, draw)`), so a shot takes ~10 s on software GL.
+- **Measured:** see STATUS (budgets met on all measured views).
+
 ## Open (for v1)
 
 - Rival pacing is a simple effort profile; the player wins most races with good play (sim: hold+patient 2.2,

@@ -534,10 +534,9 @@ export class RaceView {
   }
 
   /**
-   * Adaptive quality, 3 = best. 3: post chain with bloom, 2048 shadows, detailed trees to 52 m that cast shadows,
-   * full crowd, full pixel ratio. 2: pixel ratio x 0.75, no bloom. 1: 1024 shadows, trees cast no shadows,
-   * detailed trees to 44 m, 70 % of the crowd. 0: no post chain (plain ACES output, no MSAA), pixel ratio x 0.65,
-   * detailed trees to 34 m, 45 % of the crowd.
+   * Adaptive quality, 3 = best. 3: post chain with bloom, 2048 shadows, tree cards cast shadows, full crowd, full
+   * pixel ratio. 2: pixel ratio x 0.75, no bloom. 1: 1024 shadows, trees cast no shadows, 70 % of the crowd.
+   * 0: no post chain (plain ACES output, no MSAA), pixel ratio x 0.65, 45 % of the crowd.
    */
   level = 3
   private dpr = 1

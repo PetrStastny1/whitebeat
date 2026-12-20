@@ -38,8 +38,6 @@ export const HAZE = new Color('#c6d3e6')
 /** Linear depth haze (m): the forest walls stay crisp, the far treeline rings go soft and blue. */
 export const FOG = { near: 45, far: 520 }
 
-export const NEEDLE = new Color('#1b3a2c')
-export const TRUNK = new Color('#4a3428')
 
 /** Render quality: `high` on desktop and landscape, `low` on phones in portrait (or forced with ?q=low|high). */
 export type Quality = 'high' | 'low'

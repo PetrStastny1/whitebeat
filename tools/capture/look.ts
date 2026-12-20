@@ -38,7 +38,7 @@ for (const shot of shots.length ? shots : ['ski:236']) {
       await page.evaluate(() => (window as any).whitebeat.fastForward(0.05))
     }
     await page.evaluate(() => (window as any).whitebeat.assetsReady())
-    await step(name.startsWith('setup') ? 18 : 40, 3)
+    await step(name.startsWith('setup') ? 31 : 40, 3)
   } else {
     const s = Number(where)
     await page.evaluate((s) => {
