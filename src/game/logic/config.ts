@@ -16,26 +16,13 @@ export const LANE_WIDTH = 1.5
 export const LANE_SHIFT = 0.32
 
 /**
- * The stride ring closes once per stride period. A press is judged by where the ring is:
- * before FUMBLE the skis are still recovering (no push, a slip and a heart-rate spike),
- * then early (weak push), good, perfect (round the closed ring), and past LATE the ring opens again.
+ * Skiing is one gesture: HOLD = push (one stride per period, at full power), RELEASE = glide (no pushes, the
+ * heart recovers; on a descent the skier tucks). No taps: the skill is when to push and when to save heart.
+ * Stride period on the flat; shorter uphill, longer downhill.
  */
-export const RING = {
-  /** Stride period on the flat; shorter uphill, longer downhill. */
-  flat: 0.66,
-  uphill: 0.54,
-  downhill: 0.8,
-  fumble: 0.36,
-  good: 0.74,
-  perfect: 0.86,
-  late: 1.16,
-} as const
-export const QUALITY = { early: 0.35, good: 0.75, perfect: 1 } as const
-/** A run of perfect pushes builds up: +step per push after the first, up to max steps (the rhythm is a bonus). */
-export const STREAK = { step: 0.06, max: 4 } as const
-/** Holding the finger down (longer than HOLD_AFTER) strides by itself at this quality: steady, a bit slower. */
-export const AUTO_QUALITY = 0.66
-export const HOLD_AFTER = 0.2
+export const STRIDE = { flat: 0.66, uphill: 0.54, downhill: 0.8 } as const
+/** Push power while held. */
+export const PUSH = 1
 
 /**
  * Speed model (arcade, readable): the skier's effort is a leaky average of push quality (1 = perfect every
@@ -77,10 +64,8 @@ export const HEART = {
   rangeTau: 12,
   red: 178,
   /** Seconds in the red before the legs go acid, and the push left then. */
-  acidAfter: 3,
-  acidPush: 0.68,
-  /** An off-beat press: a spike. */
-  fumble: 2.5,
+  acidAfter: 2,
+  acidPush: 0.5,
   /** Zones for the HUD band (calm < race < red). */
   calm: 140,
 } as const

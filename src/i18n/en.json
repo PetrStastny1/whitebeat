@@ -1,5 +1,5 @@
 {
-  "title.tagline": "Ski to the beat. Calm your heart. Shoot between beats.",
+  "title.tagline": "Hold to push. Release to breathe. Shoot between beats.",
   "title.play": "Race",
   "title.best": "Best {time}",
   "title.coins": "{coins} coins",
@@ -12,15 +12,10 @@
   "hud.bpm": "bpm",
   "hud.penalty": "Penalty loop",
   "hud.clean": "Clean!",
-  "hud.perfect": "Perfect",
-  "hud.good": "Good",
-  "hud.early": "Early",
-  "hud.slip": "Slip",
   "hud.go": "Go",
   "hud.wind": "Wind",
-  "hint.tap": "Tap when the ring closes",
-  "hint.hold": "Hold to ski steady · tuck downhill",
-  "hint.shoot": "Hold to steady · release to shoot",
+  "hint.hold": "Hold to ski",
+  "hint.shoot": "Tap on a target",
   "pause.title": "Paused",
   "pause.resume": "Resume",
   "pause.quit": "Quit race",
@@ -41,5 +36,12 @@
   "hud.energy": "Energy",
   "hud.hr": "HR",
   "hud.shooting": "Shooting",
-  "hud.range": "Range"
+  "hud.range": "Range",
+  "hint.release": "Release · glide",
+  "hint.calm": "Calm heart · steady aim",
+  "ctl.push": "Push",
+  "ctl.glide": "Glide",
+  "hud.zone.calm": "Calm",
+  "hud.zone.race": "Race",
+  "hud.zone.red": "Red"
 }

@@ -13,7 +13,7 @@ for (const [name, viewport, dpr, touch] of [
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: touch, isMobile: touch })).newPage()
   await page.goto(`${base}?test&seed=3&lang=en&q=${q}`)
   await page.getByTestId('play').click()
-  await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
+  await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
   await page.waitForFunction(() => (window as any).whitebeat.race().clock > 0.5, undefined, { timeout: 60000 })
   await page.evaluate(() => {
     const race = (window as any).whitebeat.race()

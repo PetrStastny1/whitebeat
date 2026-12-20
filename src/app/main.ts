@@ -142,9 +142,14 @@ function takeInput(): Input {
 }
 
 // ---------- Flow ----------
+/** The first race coaches (and waits on the line for the first hold); ?tutorial forces it, ?notutorial skips it. */
+const tutorialRace = (): boolean => !params.has('notutorial') && (params.has('tutorial') || save.races === 0)
+
 function startRace(): void {
-  race = newRace(seedOf())
+  const tutorial = tutorialRace()
+  race = newRace(seedOf(), { waitForHold: tutorial })
   hud.reset()
+  hud.tutorial = tutorial
   mode = 'race'
   hudRoot.hidden = false
   screen.innerHTML = ''
@@ -214,14 +219,14 @@ let titleSpin = 0
 
 function stepOnce(): void {
   const before = performance.now()
-  const control = thumb && mode === 'race' ? thumbInput(thumb, race, STEP) : mode === 'race' ? takeInput() : NO_INPUT
+  const control = thumb && mode === 'race' ? thumbInput(thumb, race) : mode === 'race' ? takeInput() : NO_INPUT
   stepRace(race, control, STEP)
   for (const e of race.events) {
     if (e.type === 'shot' && e.racer === 0) {
       sound.shot()
       if (e.hit) setTimeout(() => sound.hit(), 90)
     } else if (e.type === 'beat') sound.beat()
-    else if (e.type === 'push' && e.racer === 0 && e.quality === 'perfect') sound.perfect()
+    else if (e.type === 'push' && e.racer === 0) sound.push()
     else if (e.type === 'clean' && e.racer === 0) sound.clean()
     else if (e.type === 'go') sound.beep(true)
   }

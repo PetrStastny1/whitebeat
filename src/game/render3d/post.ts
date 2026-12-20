@@ -103,7 +103,7 @@ export class Post {
         vec2 d = (vUv - 0.5) * aspect;
         float r = length(d);
         // The scope's lens: a slight chromatic fringe towards its rim.
-        vec2 shift = d * scope * 0.006;
+        vec2 shift = d * scope * 0.0015;
         vec3 c = vec3(texture2D(src, vUv + shift).r, texture2D(src, vUv).g, texture2D(src, vUv - shift).b);
         if (bloomOn > 0.5) c += texture2D(glowA, vUv).rgb * 0.55 + texture2D(glowB, vUv).rgb * 0.45;
         c = aces(c);

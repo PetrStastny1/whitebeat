@@ -41,7 +41,7 @@ const race = '(window).whitebeat.race()'
 await step(20)
 await snap('title')
 await page.getByTestId('play').click()
-await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
+await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
 if (process.env.RANGE_ONLY) {
   // Just the range: prone setup and scope, standing setup and scope.
   await step(100)
@@ -83,7 +83,7 @@ await snap('standing-setup')
 await until(`${race}.racers[0].range && ${race}.racers[0].range.step === 'shoot'`)
 await snap('standing')
 // Miss the rest on purpose so the penalty loop shows.
-await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid', 'naive'))
+await page.evaluate(() => (window as any).whitebeat.autoplay('smart', 'naive'))
 await page.evaluate(() => { (window as any).whitebeat.race().racers[0].range.bout.aimX = 0.12 })
 await until(`${race}.racers[0].stage === 5 || ${race}.racers[0].stage === 6`)
 await step(40)

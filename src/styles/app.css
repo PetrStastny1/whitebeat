@@ -360,24 +360,59 @@ button {
   background: repeating-linear-gradient(135deg, var(--effort) 0 6px, #ffd08a 6px 9px);
   box-shadow: none;
 }
-.bar.hr i {
-  background: linear-gradient(90deg, #e2263b, var(--hud-red));
-  box-shadow: none;
-}
-/* The red zone is hatched as well as red. */
-.bar.hr[data-zone='red'] i {
-  background: repeating-linear-gradient(135deg, var(--hud-red) 0 6px, #ffb3b3 6px 9px);
-}
+/* The heart dial: three zones on a half circle (calm, race, red; red is hatched too), the needle, the bpm,
+   and a little sight that wobbles as much as the rifle would: the reason to release before the range. */
 .heart {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--u) * 1);
-  margin-top: calc(var(--u) * 1.2);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: end;
+  margin-top: calc(var(--u) * 1);
   font-style: italic;
 }
-.heart svg {
-  width: calc(var(--u) * 2.6);
-  height: calc(var(--u) * 2.6);
+.heart .dial {
+  grid-row: 1 / 3;
+  width: calc(var(--u) * 15);
+  height: calc(var(--u) * 8.25);
+  overflow: visible;
+}
+.heart .z {
+  fill: none;
+  stroke-width: 9;
+}
+.heart .z.calm {
+  stroke: var(--calm);
+}
+.heart .z.race {
+  stroke: var(--effort);
+}
+.heart .z.red {
+  stroke: var(--hud-red);
+  stroke-dasharray: 3 2;
+}
+.heart[data-zone='calm'] .z:not(.calm),
+.heart[data-zone='race'] .z:not(.race),
+.heart[data-zone='red'] .z:not(.red) {
+  opacity: 0.35;
+}
+.heart .needle {
+  stroke: var(--white);
+  stroke-width: 4;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6));
+}
+.heart .hub {
+  fill: var(--white);
+}
+.heart .read {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding-left: calc(var(--u) * 1.2);
+}
+.heart .read svg {
+  width: calc(var(--u) * 3);
+  height: calc(var(--u) * 3);
   transform-origin: 50% 60%;
 }
 .heart .icon {
@@ -387,11 +422,51 @@ button {
   fill: #ff7a8a;
 }
 .heart .bpm {
-  font-size: calc(var(--u) * 3.2);
+  font-size: calc(var(--u) * 4.6);
   font-weight: 800;
   line-height: 1;
 }
-.heart[data-zone='red'] {
+.heart .zone {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding-left: calc(var(--u) * 1.2);
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: calc(var(--u) * 2);
+}
+.heart[data-zone='calm'] .zone {
+  color: #7cc4ff;
+}
+.heart[data-zone='race'] .zone {
+  color: #ffc46b;
+}
+.heart[data-zone='red'] .zone {
+  color: var(--hud-red);
+}
+.heart .sight {
+  width: calc(var(--u) * 3.2);
+  height: calc(var(--u) * 3.2);
+}
+.heart .sight .wob {
+  animation: wobble 0.9s ease-in-out infinite;
+}
+@keyframes wobble {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(var(--wob), calc(var(--wob) * -0.6));
+  }
+  50% {
+    transform: translate(calc(var(--wob) * -0.4), var(--wob));
+  }
+  75% {
+    transform: translate(calc(var(--wob) * -1), calc(var(--wob) * -0.3));
+  }
+}
+.heart[data-zone='red'] .read {
   animation: shake 0.3s linear infinite;
 }
 @keyframes shake {
@@ -555,86 +630,6 @@ button {
 }
 
 /* The stride ring on the snow under the skier. */
-.ring {
-  position: absolute;
-  width: 150px;
-  height: 150px;
-  margin: -75px 0 0 -75px;
-  left: 0;
-  top: 0;
-  will-change: transform;
-}
-.ring[hidden] {
-  display: none;
-}
-.ring svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  transform: scaleY(0.42);
-  filter: drop-shadow(0 0 1.5px rgba(6, 20, 45, 0.9)) drop-shadow(0 0 4px rgba(6, 20, 45, 0.4));
-}
-.ring .target {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.9);
-  stroke-width: 5;
-}
-.ring .closing {
-  fill: none;
-  stroke: var(--cyan);
-  stroke-width: 4;
-  stroke-dasharray: 7 5;
-}
-.ring[data-window] .target {
-  stroke: var(--cyan);
-  stroke-width: 9;
-  filter: drop-shadow(0 0 6px var(--cyan));
-}
-.ring[data-auto] .closing {
-  stroke-dasharray: none;
-  opacity: 0.55;
-}
-.ring .streak {
-  font-size: 22px;
-  font-weight: 900;
-  fill: var(--cyan);
-}
-.popup {
-  position: absolute;
-  left: 0;
-  top: 0;
-  font-style: italic;
-  font-weight: 800;
-  font-size: calc(var(--u) * 3);
-  text-transform: uppercase;
-  color: var(--white);
-  text-shadow: 0 2px 0 var(--hud-ink), 0 0 10px rgba(6, 20, 45, 0.7);
-  white-space: nowrap;
-  animation: rise 0.7s ease-out forwards;
-  translate: -50% 0;
-}
-.popup[data-q='perfect'] {
-  color: var(--cyan);
-  font-size: calc(var(--u) * 3.8);
-}
-.popup[data-q='slip'],
-.popup[data-q='early'] {
-  color: #ffc58a;
-}
-@keyframes rise {
-  from {
-    transform: translateY(0) scale(0.7);
-    opacity: 0;
-  }
-  20% {
-    transform: translateY(-10px) scale(1.1);
-    opacity: 1;
-  }
-  to {
-    transform: translateY(-46px) scale(1);
-    opacity: 0;
-  }
-}
 .tuck {
   position: absolute;
   left: 0;
@@ -670,65 +665,110 @@ button {
   }
 }
 
-/* Touch hints: a hand that shows tap, hold or hold-and-release, with a short caption. */
-.hint {
-  z-index: 3;
+/* The first race's coach: a big ghost hand that shows the one gesture for the moment (hold, release, tap),
+   with a short caption; and a small push/glide pictogram that follows the finger all race. */
+.coach {
+  z-index: 4;
   position: absolute;
-  left: 50%;
-  bottom: calc(var(--u) * 6 + env(safe-area-inset-bottom));
-  translate: -50% 0;
+  left: 0;
+  top: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
+  translate: -50% 0;
   font-style: italic;
   font-weight: 800;
-  font-size: max(15px, calc(var(--u) * 2.2));
+  font-size: max(18px, calc(var(--u) * 3));
   text-transform: uppercase;
   text-align: center;
-  max-width: 44vw;
-  text-shadow: 0 2px 0 var(--hud-ink), 0 0 8px rgba(6, 20, 45, 0.7);
+  white-space: nowrap;
+  text-shadow: 0 2px 0 var(--hud-ink), 0 0 10px rgba(6, 20, 45, 0.8);
+  will-change: transform;
 }
-@media (orientation: portrait) {
-  .hint {
-    bottom: calc(var(--u) * 30);
-    max-width: 80vw;
-  }
-}
-.hint[hidden] {
+.coach[hidden] {
   display: none;
 }
-.hand {
-  width: 60px;
-  height: 60px;
+.coach .ghost {
   position: relative;
+  width: max(84px, calc(var(--u) * 11));
+  height: max(84px, calc(var(--u) * 11));
 }
-.hand svg {
+.coach .ghost svg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  opacity: 0.92;
+  filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.45));
 }
-.hand .press {
+.coach .ghost i {
   position: absolute;
-  left: 17px;
-  top: 2px;
-  width: 22px;
-  height: 22px;
+  left: 26%;
+  top: 0;
+  width: 34%;
+  aspect-ratio: 1;
   border-radius: 50%;
-  border: 3px solid var(--cyan);
+  border: 4px solid var(--cyan);
   opacity: 0;
 }
-.hint[data-kind='tap'] .hand svg {
-  animation: tap 0.66s ease-in-out infinite;
+.coach .cap {
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: var(--hud-glass);
+  border: 1px solid var(--hud-edge);
 }
-.hint[data-kind='tap'] .press {
-  animation: ping 0.66s ease-out infinite;
+/* Hold: the finger goes down and stays, a ring fills round it (big: it is the whole game). */
+.coach[data-step='hold'] .ghost,
+.coach[data-step='release'] .ghost {
+  width: max(110px, calc(var(--u) * 15));
+  height: max(110px, calc(var(--u) * 15));
 }
-.hint[data-kind='hold'] .hand svg {
-  animation: hold 2s ease-in-out infinite;
+.coach[data-step='hold'] .ghost svg {
+  animation: hold 1.8s ease-in-out infinite;
 }
-.hint[data-kind='hold'] .press {
-  animation: holdring 2s ease-in-out infinite;
+.coach[data-step='hold'] .ring1 {
+  animation: holdring 1.8s ease-in-out infinite;
+}
+/* Release: the finger lifts off, rings fly up. */
+.coach[data-step='release'] .ghost svg {
+  animation: lift 1.4s ease-in-out infinite;
+}
+.coach[data-step='release'] .ring1,
+.coach[data-step='release'] .ring2 {
+  animation: liftring 1.4s ease-out infinite;
+}
+.coach[data-step='release'] .ring2 {
+  animation-delay: 0.2s;
+}
+/* Tap: on the reticle, quick taps with a ping. */
+.coach[data-step='shoot'] {
+  translate: -10% -8%;
+}
+.coach[data-step='shoot'] .ghost svg {
+  animation: tap 0.9s ease-in-out infinite;
+}
+.coach[data-step='shoot'] .ring1 {
+  animation: ping 0.9s ease-out infinite;
+}
+.coach[data-step='shoot'] .cap {
+  translate: 0 10%;
+}
+/* Calm: points at the heart dial (the hand rests, no gesture). */
+.coach[data-step='calm'] {
+  translate: -50% -100%;
+  flex-direction: column-reverse;
+}
+.coach[data-step='calm'] .ghost {
+  width: max(56px, calc(var(--u) * 7));
+  height: max(56px, calc(var(--u) * 7));
+  rotate: 180deg;
+  animation: point 0.9s ease-in-out infinite;
+}
+@keyframes point {
+  50% {
+    transform: translateY(-8px);
+  }
 }
 @keyframes tap {
   0%,
@@ -736,7 +776,7 @@ button {
     transform: translateY(0);
   }
   45% {
-    transform: translateY(7px);
+    transform: translateY(10px) scale(0.96);
   }
 }
 @keyframes ping {
@@ -751,7 +791,7 @@ button {
   }
   100% {
     opacity: 0;
-    transform: scale(1.8);
+    transform: scale(2.2);
   }
 }
 @keyframes hold {
@@ -759,32 +799,103 @@ button {
     transform: translateY(0);
   }
   15%,
-  80% {
-    transform: translateY(7px);
+  85% {
+    transform: translateY(12px) scale(0.96);
   }
-  95%,
   100% {
     transform: translateY(0);
   }
 }
 @keyframes holdring {
   0%,
-  10% {
+  12% {
     opacity: 0;
     transform: scale(0.6);
   }
-  20%,
-  78% {
+  22% {
     opacity: 1;
     transform: scale(0.9);
   }
-  85% {
+  80% {
     opacity: 1;
-    transform: scale(1.9);
+    transform: scale(2.1);
   }
   100% {
     opacity: 0;
-    transform: scale(2.2);
+    transform: scale(2.3);
+  }
+}
+@keyframes lift {
+  0%,
+  25% {
+    transform: translateY(12px) scale(0.96);
+  }
+  60%,
+  100% {
+    transform: translateY(-18px);
+  }
+}
+@keyframes liftring {
+  0%,
+  30% {
+    opacity: 0;
+    transform: translateY(0) scale(0.9);
+  }
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-40px) scale(1.6);
+  }
+}
+.ctl {
+  z-index: 3;
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--u) * 2.4 + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px 4px 6px;
+  border-radius: 999px;
+  background: var(--hud-glass);
+  border: 1px solid var(--hud-edge);
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: max(14px, calc(var(--u) * 2));
+}
+.ctl[hidden] {
+  display: none;
+}
+.ctl .hand {
+  width: 34px;
+  height: 34px;
+  transition: transform var(--fast);
+}
+.ctl .hand svg {
+  width: 100%;
+  height: 100%;
+}
+.ctl .hand .press {
+  display: none;
+}
+.ctl[data-state='push'] {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(33, 212, 245, 0.35);
+}
+.ctl[data-state='push'] .hand {
+  transform: translateY(4px) scale(0.92);
+}
+.ctl[data-state='glide'] .hand {
+  transform: translateY(-3px);
+  opacity: 0.7;
+}
+@media (orientation: portrait) {
+  .ctl {
+    bottom: calc(var(--u) * 37 + env(safe-area-inset-bottom));
   }
 }
 
@@ -938,23 +1049,157 @@ button {
 #hud[data-scope] .map-card {
   opacity: 0.6;
 }
-#hud[data-scope] .hint {
-  bottom: calc(var(--u) * 0.8 + env(safe-area-inset-bottom));
+#hud[data-scope] .coach[data-step='hold'] {
+  display: none;
 }
+/* The scope: a dark tube round a large lens that shows the whole plate; the reticle (thick posts, thin hairs, a
+   ring aperture that frames the black disc) moves over it with the sway. */
 .scope {
   position: absolute;
   inset: 0;
-  --r: min(40vw, 33vh);
+  --r: 300px;
   opacity: 0;
-  transition: opacity var(--mid);
+  transition: opacity var(--fast);
+  pointer-events: none;
 }
 .scope[data-on] {
   opacity: 1;
 }
-.scope .mask {
+.scope .tube {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 30px), rgba(2, 8, 20, 0.55) calc(var(--r) - 8px), var(--scope-dark) var(--r));
+  background: radial-gradient(circle at 50% 50%, transparent calc(var(--r) - 1px), #02060f var(--r));
+}
+.scope .lens {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
+  border-radius: 50%;
+  overflow: hidden;
+  clip-path: circle(50%);
+}
+.scope .glass {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.16), transparent 22%),
+    radial-gradient(circle at 50% 50%, transparent 72%, rgba(2, 8, 20, 0.35) 88%, rgba(2, 8, 20, 0.85) 100%);
+  box-shadow: inset 0 0 40px rgba(0, 8, 20, 0.6);
+}
+.scope .reticle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0.35;
+  transition: opacity var(--mid);
+  will-change: transform;
+}
+.scope .reticle[data-live] {
+  opacity: 1;
+}
+.scope .reticle svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.scope .reticle .thin {
+  stroke: rgba(4, 8, 14, 0.9);
+  stroke-width: 0.45;
+  fill: none;
+}
+.scope .reticle .post {
+  stroke: rgba(4, 8, 14, 0.95);
+  stroke-width: 3.2;
+  fill: none;
+}
+.scope .reticle .aperture {
+  fill: none;
+  stroke: var(--hud-red);
+  stroke-width: 1.3;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8));
+}
+.scope .reticle .breath {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+}
+.scope .reticle[data-long] .breath {
+  stroke: var(--hud-red);
+  stroke-dasharray: 3 2 !important;
+}
+.scope .fx {
+  position: absolute;
+  inset: 0;
+}
+/* A hit: a white burst and a ring that pops out from the disc. */
+.scope .fx .flash {
+  position: absolute;
+  width: 140px;
+  height: 140px;
+  margin: -70px 0 0 -70px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0 18%, rgba(255, 250, 220, 0.55) 30%, transparent 62%);
+  animation: flash 0.6s ease-out forwards;
+}
+.scope .fx .flash::after {
+  content: '';
+  position: absolute;
+  inset: 30%;
+  border-radius: 50%;
+  border: 4px solid var(--hud-green);
+  animation: popring 0.6s ease-out forwards;
+}
+@keyframes flash {
+  from {
+    transform: scale(0.3);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.2);
+    opacity: 0;
+  }
+}
+@keyframes popring {
+  from {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+/* A miss: a red cross where the shot went. */
+.scope .fx .missmark {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  background:
+    linear-gradient(45deg, transparent 40%, var(--hud-red) 40% 60%, transparent 60%),
+    linear-gradient(-45deg, transparent 40%, var(--hud-red) 40% 60%, transparent 60%);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.8));
+  animation: miss 1.6s ease-out forwards;
+}
+@keyframes miss {
+  0% {
+    transform: scale(1.8);
+    opacity: 0;
+  }
+  12%,
+  70% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 .scope .rim {
   position: absolute;
@@ -964,8 +1209,8 @@ button {
   height: calc(var(--r) * 2);
   margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
   border-radius: 50%;
-  border: 3px solid rgba(33, 212, 245, 0.35);
-  box-shadow: 0 0 0 10px rgba(10, 22, 48, 0.9), 0 0 0 11px rgba(120, 170, 230, 0.3);
+  border: 3px solid rgba(160, 175, 195, 0.45);
+  box-shadow: 0 0 0 8px #0a0f18, 0 0 0 10px rgba(120, 140, 170, 0.35);
 }
 /* Each heartbeat flashes the rim: the kick you see in the sight has a visible cause. */
 .scope .rim[data-beat] {
@@ -974,66 +1219,33 @@ button {
 @keyframes beat {
   from {
     border-color: rgba(255, 59, 59, 0.95);
-    box-shadow: 0 0 0 10px rgba(10, 22, 48, 0.9), 0 0 0 16px rgba(255, 59, 59, 0.45), inset 0 0 50px rgba(255, 59, 59, 0.35);
+    box-shadow: 0 0 0 8px #0a0f18, 0 0 0 14px rgba(255, 59, 59, 0.45), inset 0 0 50px rgba(255, 59, 59, 0.35);
   }
-}
-.scope .cross {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 140px;
-  height: 140px;
-  margin: -70px 0 0 -70px;
-}
-.scope .cross svg {
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.scope .cross .hair {
-  stroke: rgba(6, 10, 18, 0.92);
-  stroke-width: 3;
-}
-.scope .cross .ringsight {
-  fill: none;
-  stroke: rgba(6, 10, 18, 0.92);
-  stroke-width: 3.5;
-}
-.scope .cross .breath {
-  fill: none;
-  stroke: var(--cyan);
-  stroke-width: 5;
-  stroke-linecap: round;
-  transform: rotate(-90deg);
-  transform-origin: 60px 60px;
-  filter: drop-shadow(0 0 3px rgba(33, 212, 245, 0.8));
-}
-.scope .cross[data-long] .breath {
-  stroke: var(--hud-red);
-  stroke-dasharray: 6 5 !important;
 }
 .scope .pips {
   position: absolute;
   left: 50%;
-  top: calc(50% - var(--r) - 18px);
+  top: max(calc(50% - var(--r) - 12px), calc(var(--u) * 12));
   translate: -50% -100%;
   display: flex;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: 12px;
+  padding: 8px 16px;
   border-radius: 999px;
   background: var(--hud-glass);
   border: 1px solid var(--hud-edge);
+  z-index: 2;
 }
 .scope .pips i {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.5);
+  background: #07090d;
+  border: 2px solid rgba(255, 255, 255, 0.7);
 }
 .scope .pips i[data-state='hit'] {
   background: var(--white);
   border-color: var(--white);
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.9);
 }
 .scope .pips i[data-state='miss'] {
   background: var(--hud-red) linear-gradient(45deg, transparent 43%, rgba(255, 255, 255, 0.9) 43% 57%, transparent 57%);
@@ -1041,12 +1253,12 @@ button {
 }
 .scope .pips i[data-state='now'] {
   border-color: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(33, 212, 245, 0.35);
+  box-shadow: 0 0 0 3px rgba(33, 212, 245, 0.45);
 }
 .scope .wind {
   position: absolute;
   left: 50%;
-  top: calc(50% + var(--r) + 18px);
+  top: calc(50% + var(--r) * 0.55);
   translate: -50% 0;
   display: flex;
   align-items: center;
@@ -1059,6 +1271,7 @@ button {
   border-radius: 999px;
   background: var(--hud-glass);
   border: 1px solid var(--hud-edge);
+  z-index: 2;
 }
 .scope .wind svg {
   width: 30px;
@@ -1067,7 +1280,7 @@ button {
 .scope .clean {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 40%;
   translate: -50% -50%;
   font-size: calc(var(--u) * 7);
   font-style: italic;
@@ -1075,6 +1288,7 @@ button {
   text-transform: uppercase;
   text-shadow: 0 4px 0 var(--hud-ink), 0 0 30px rgba(33, 212, 245, 0.8);
   animation: count 1.4s ease-out forwards;
+  z-index: 3;
 }
 
 /* ---------- Screens ---------- */

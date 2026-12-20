@@ -1,7 +1,7 @@
-import { PASS_GAP, STREAK, COUNTDOWN, EFFORT_TAU, DRAFT, HEART, HOLD_AFTER, LANES, LAPS, PENALTY_METRES, QUALITY, RANGE, REWARD, RING, AUTO_QUALITY } from './config.ts'
+import { PASS_GAP, COUNTDOWN, EFFORT_TAU, DRAFT, HEART, LANES, LAPS, PENALTY_METRES, PUSH, RANGE, REWARD } from './config.ts'
 import { seeded, type Rng } from './rng.ts'
 import { boutDone, boutHits, canFire, fire, newBout, stepBout, type Bout, type Posture } from './shooting.ts'
-import { legs, newMotion, pushEffort, ringPeriod, stepMotion, stepRest, type Motion } from './skier.ts'
+import { legs, newMotion, pushEffort, stridePeriod, stepMotion, stepRest, type Motion } from './skier.ts'
 import { gradeAt, LAP_LENGTH } from './track.ts'
 
 /**
@@ -66,26 +66,22 @@ export interface Racer {
 }
 
 export interface PlayerControl {
-  /** Ring phase: 0 just pushed … 1 closed (the perfect moment). */
+  /** Stride phase: 0 just pushed … 1 ready for the next push (held = it pushes at once). */
   ring: number
-  holdTime: number
   down: boolean
-  /** Perfect pushes in a row: each one after the first adds STREAK.step to the push (the rhythm bonus). */
-  streak: number
+  /** First race: the gun has gone but nobody moves until the player first holds. */
+  waiting: boolean
+  /** Seconds the finger has been up (glide) and down (push) in a row. */
+  upTime: number
   /** Stats for the kill criteria. */
   presses: number
   downTime: number
   skiTime: number
-  perfect: number
-  good: number
-  early: number
-  fumbles: number
-  autos: number
+  pushes: number
 }
 
 export type RaceEvent =
-  | { type: 'push'; racer: number; quality: 'perfect' | 'good' | 'early' | 'auto' }
-  | { type: 'fumble' }
+  | { type: 'push'; racer: number }
   | { type: 'beat' }
   | { type: 'shot'; racer: number; hit: boolean; target: number; x: number; y: number }
   | { type: 'clean'; racer: number }
@@ -120,11 +116,11 @@ export interface Input {
 export const NO_INPUT: Input = { down: false, pressed: false, released: false, swipe: 0, aimDx: 0, aimDy: 0 }
 
 const RIVALS: { name: string; bib: number; pace: Pace }[] = [
-  { name: 'Strenn', bib: 3, pace: { flat: 0.95, climb: 0.9, kick: 0.06, accuracy: 0.84, shotTime: 2.3 } },
-  { name: 'Vellar', bib: 5, pace: { flat: 0.86, climb: 0.84, kick: 0.04, accuracy: 0.95, shotTime: 2.8 } },
-  { name: 'Okko', bib: 9, pace: { flat: 0.92, climb: 0.86, kick: 0.1, accuracy: 0.76, shotTime: 2.0 } },
-  { name: 'Marien', bib: 11, pace: { flat: 0.84, climb: 0.8, kick: 0.05, accuracy: 0.90, shotTime: 2.5 } },
-  { name: 'Talvi', bib: 14, pace: { flat: 0.78, climb: 0.74, kick: 0.08, accuracy: 0.82, shotTime: 2.6 } },
+  { name: 'Strenn', bib: 3, pace: { flat: 1.477, climb: 1.399, kick: 0.06, accuracy: 0.84, shotTime: 2.3 } },
+  { name: 'Vellar', bib: 5, pace: { flat: 1.337, climb: 1.306, kick: 0.04, accuracy: 0.95, shotTime: 2.8 } },
+  { name: 'Okko', bib: 9, pace: { flat: 1.431, climb: 1.337, kick: 0.1, accuracy: 0.76, shotTime: 2.0 } },
+  { name: 'Marien', bib: 11, pace: { flat: 1.306, climb: 1.244, kick: 0.05, accuracy: 0.90, shotTime: 2.5 } },
+  { name: 'Talvi', bib: 14, pace: { flat: 1.213, climb: 1.151, kick: 0.08, accuracy: 0.82, shotTime: 2.6 } },
 ]
 
 /** Start grid: staggered across the three grooves, the player at the back (there is always a groove to pass in). */
@@ -137,7 +133,14 @@ const GRID: { s: number; lane: number }[] = [
 ]
 const PLAYER_GRID = { s: -10, lane: 0 }
 
-export function newRace(seed: number, rivals = RIVALS.length): Race {
+export interface RaceOptions {
+  /** The first race: after the countdown everyone waits on the line until the player holds. */
+  waitForHold?: boolean
+  rivals?: number
+}
+
+export function newRace(seed: number, options: RaceOptions = {}): Race {
+  const rivals = options.rivals ?? RIVALS.length
   const rng = seeded(seed)
   const player: Racer = makeRacer(0, 7, 'You', true, PLAYER_GRID, { flat: 0, climb: 0, kick: 0, accuracy: 0, shotTime: 0 })
   const racers = [player, ...RIVALS.slice(0, rivals).map((r, i) => makeRacer(i + 1, r.bib, r.name, false, GRID[i], r.pace))]
@@ -147,7 +150,7 @@ export function newRace(seed: number, rivals = RIVALS.length): Race {
     rng,
     clock: -COUNTDOWN,
     racers,
-    control: { ring: 0.3, holdTime: 0, down: false, streak: 0, presses: 0, downTime: 0, skiTime: 0, perfect: 0, good: 0, early: 0, fumbles: 0, autos: 0 },
+    control: { ring: 1, down: false, waiting: options.waitForHold ?? false, upTime: 0, presses: 0, downTime: 0, skiTime: 0, pushes: 0 },
     events: [],
     standingWind,
     done: false,
@@ -162,10 +165,22 @@ export const player = (race: Race): Racer => race.racers[0]
 
 /** One fixed step. Events of this step are appended to race.events (the caller clears them). */
 export function stepRace(race: Race, input: Input, dt: number): void {
+  const c = race.control
+  if (c.waiting && race.clock >= 0) {
+    // First race: the clock holds at the gun until the player's first hold.
+    if (!input.down) return
+    c.waiting = false
+  }
   const wasCounting = race.clock < 0
   race.clock += dt
   if (race.clock < 0) return
-  if (wasCounting) race.events.push({ type: 'go' })
+  if (wasCounting) {
+    race.events.push({ type: 'go' })
+    if (c.waiting) {
+      race.clock = 0
+      return
+    }
+  }
   for (const r of race.racers) {
     if (r.stage === FINISHED) continue
     if (r.player) stepPlayer(race, r, input, dt)
@@ -194,56 +209,33 @@ function stepPlayer(race: Race, r: Racer, input: Input, dt: number): void {
     }
   }
   const grade = isPenalty(r.stage) ? 0 : gradeAt(r.s)
-  const period = ringPeriod(grade)
-  c.ring += dt / period
-  if (input.pressed) {
-    c.holdTime = 0
-    if (c.ring < RING.fumble) {
-      c.fumbles++
-      c.streak = 0
-      m.hr = Math.min(HEART.max, m.hr + HEART.fumble)
-      m.v *= 0.985
-      race.events.push({ type: 'fumble' })
-    } else {
-      const quality = c.ring < RING.good ? 'early' : c.ring < RING.perfect ? 'good' : 'perfect'
-      c[quality]++
-      c.streak = quality === 'perfect' ? c.streak + 1 : quality === 'good' ? c.streak : 0
-      const bonus = quality === 'perfect' ? STREAK.step * Math.min(STREAK.max, c.streak - 1) : 0
-      push(race, r, QUALITY[quality] + bonus, period, quality)
+  const period = stridePeriod(grade)
+  // Released, the skis glide and the next stride is ready; held, a push lands on every stride.
+  c.ring = Math.min(1, c.ring + dt / period)
+  if (input.down) {
+    c.upTime = 0
+    m.tuck = false
+    if (c.ring >= 1) {
+      c.pushes++
+      push(race, r, PUSH, period)
       c.ring = 0
     }
-  }
-  if (input.down) {
-    c.holdTime += dt
-    if (c.holdTime >= HOLD_AFTER) {
-      m.tuck = grade < -0.025
-      if (!m.tuck && c.ring >= 1) {
-        c.autos++
-        c.streak = 0
-        push(race, r, AUTO_QUALITY, period, 'auto')
-        c.ring = 0
-      }
-    }
   } else {
-    c.holdTime = 0
-    m.tuck = false
+    c.upTime += dt
+    m.tuck = grade < -0.025
   }
-  if (c.ring > RING.late) {
-    c.ring -= 1
-    c.streak = 0
-  }
-  r.stride = m.tuck ? r.stride : Math.min(1, c.ring)
+  r.stride = m.tuck || !input.down ? r.stride : Math.min(1, c.ring)
   steerAround(race, r, PASS_GAP)
   move(race, r, grade, dt)
 }
 
-function push(race: Race, r: Racer, q: number, period: number, quality: 'perfect' | 'good' | 'early' | 'auto'): void {
+function push(race: Race, r: Racer, q: number, period: number): void {
   const m = r.motion
   const power = q * legs(m)
   m.effort += pushEffort(power, period)
   m.v += 0.12 * power
   r.lastPush = q
-  race.events.push({ type: 'push', racer: r.id, quality })
+  race.events.push({ type: 'push', racer: r.id })
 }
 
 function stepRival(race: Race, r: Racer, dt: number): void {
@@ -255,11 +247,13 @@ function stepRival(race: Race, r: Racer, dt: number): void {
   const grade = isPenalty(r.stage) ? 0 : gradeAt(r.s)
   const kick = r.stage === 6 ? r.pace.kick : 0
   m.tuck = grade < -0.025
-  const want = m.tuck ? 0 : (grade > 0.01 ? r.pace.climb : r.pace.flat) + kick
+  // Rivals manage their heart too: they ease off before the red zone, like a sensible racer.
+  const easing = m.hr > HEART.red - 5 ? 0.75 : 1
+  const want = m.tuck ? 0 : ((grade > 0.01 ? r.pace.climb : r.pace.flat) + kick) * easing
   r.pacing += (want - r.pacing) * (1 - Math.exp(-dt / 0.8))
   // Rivals ski a smooth effort (no individual pushes); undo the leak stepMotion applies.
   m.effort = (r.pacing * legs(m)) / Math.exp(-dt / EFFORT_TAU)
-  r.stride = (r.stride + dt / ringPeriod(grade)) % 1
+  r.stride = (r.stride + dt / stridePeriod(grade)) % 1
   steerAround(race, r, 2.6)
   move(race, r, grade, dt)
 }

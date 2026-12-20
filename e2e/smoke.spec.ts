@@ -4,7 +4,7 @@ type Hooks = {
   whitebeat: {
     race: () => {
       clock: number
-      control: { presses: number; ring: number; autos: number }
+      control: { presses: number; ring: number; pushes: number }
       racers: { stage: number; s: number; hits: number; motion: { v: number; hr: number; tuck: boolean }; range: { step: string; bout: { shots: { hit: boolean }[]; hits: boolean[]; posture: string; held: number } } | null }[]
     }
     mode: () => string
@@ -21,29 +21,28 @@ function watchErrors(page: Page): string[] {
   return errors
 }
 
-test('title → race: countdown, taps and holds ski, the heart shows on the HUD', async ({ page }) => {
+test('first race: the coach waits for a hold, holding pushes, releasing glides, the heart dial shows', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
   await page.goto('/?test&lang=en&seed=5&q=0')
   await expect(page.getByTestId('title')).toBeVisible({ timeout: 30_000 })
   await page.getByTestId('play').click()
   await expect(page.getByTestId('clock')).toBeVisible()
-  // The gun goes after the 3-2-1.
+  // After the 3-2-1 the first race waits on the line, the ghost hand showing the hold.
+  await expect(page.getByTestId('coach')).toHaveAttribute('data-step', 'hold', { timeout: 15_000 })
+  await expect.poll(async () => (await hooks(page)).clock, { timeout: 15_000 }).toBe(0)
+  await page.waitForTimeout(600)
+  expect((await hooks(page)).clock).toBe(0)
+  await page.keyboard.down('Space')
   await expect.poll(async () => (await hooks(page)).clock, { timeout: 10_000 }).toBeGreaterThan(0.2)
-  await expect(page.getByTestId('ring')).toBeVisible()
-  // Taps push; holding strides by itself.
-  for (let i = 0; i < 6; i++) {
-    await page.keyboard.down('Space')
-    await page.waitForTimeout(80)
-    await page.keyboard.up('Space')
-    await page.waitForTimeout(450)
-  }
-  expect((await hooks(page)).control.presses).toBeGreaterThanOrEqual(6)
+  await expect(page.getByTestId('control-hint')).toHaveAttribute('data-state', 'push')
+  await page.keyboard.up('Space')
+  await expect(page.getByTestId('control-hint')).toHaveAttribute('data-state', 'glide')
   await page.keyboard.down('Space')
   await page.waitForTimeout(2500)
   await page.keyboard.up('Space')
   const race = await hooks(page)
-  expect(race.control.autos).toBeGreaterThan(0)
+  expect(race.control.pushes).toBeGreaterThan(0)
   expect(race.racers[0].s).toBeGreaterThan(-5)
   expect(race.racers[0].motion.v).toBeGreaterThan(2)
   const bpm = Number(await page.getByTestId('bpm').textContent())
@@ -57,16 +56,18 @@ test('title → race: countdown, taps and holds ski, the heart shows on the HUD'
   expect(errors).toEqual([])
 })
 
-test('the range: the scope opens, hold-and-release shoots, hits turn targets white, misses send to the penalty loop, then the results', async ({ page }) => {
+test('the range: the scope shows the five targets, tap or hold-and-release shoots, hits turn targets white, misses send to the penalty loop, then the results', async ({ page }) => {
   const errors = watchErrors(page)
   await page.addInitScript(() => localStorage.clear())
-  await page.goto('/?test&lang=cs&seed=5&q=0')
+  await page.goto('/?test&lang=cs&seed=5&q=0&notutorial')
   await page.getByTestId('play').click()
   await expect.poll(async () => (await hooks(page)).clock, { timeout: 25_000 }).toBeGreaterThan(0.1)
   await page.evaluate(() => (window as unknown as Hooks).whitebeat.toLapEnd(1))
   await expect.poll(async () => (await hooks(page)).racers[0].range?.step ?? '', { timeout: 25_000 }).toBe('shoot')
   await expect(page.getByTestId('scope')).toHaveAttribute('data-on', '', { timeout: 5000 })
   await expect(page.getByTestId('targets').locator('i')).toHaveCount(5)
+  // The reticle is live over the plate.
+  await expect(page.locator('.scope .reticle')).toHaveAttribute('data-live', '')
   await expect(page.getByTestId('wind')).toContainText('Vítr')
   // Five shots: hold the breath a moment, release.
   for (let i = 0; i < 5; i++) {

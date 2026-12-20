@@ -23,7 +23,7 @@ if (Number(secs) < 0) {
   process.exit(0)
 }
 await page.getByTestId('play').click()
-await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
+await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
 if (Number(lapEnd) > 0) {
   await step(100)
   await page.evaluate((l) => (window as any).whitebeat.toLapEnd(l), Number(lapEnd))

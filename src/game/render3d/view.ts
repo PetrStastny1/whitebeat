@@ -31,6 +31,10 @@ import { buildWorld, RANGE_MARK, rangeWindFlags, SLOTS, type World } from './wor
  */
 
 const UP = new Vector3(0, 1, 0)
+/** Seconds after arriving at the range when the view cuts into the scope. */
+const SCOPE_CUT = 0.9
+/** The target plate's width (metres). */
+const PLATE_WIDTH = 1.45
 const EXPOSURE = 1.0
 /** Bib offsets from the torso bone in its frame (metres): height, out to the chest, out to the back. */
 const BIB = { y: 0.11, front: 0.135, back: 0.15 }
@@ -133,13 +137,7 @@ export class RaceView {
       if (e.type === 'push' && e.racer === 0) {
         const v = this.visuals[0]
         v.side ^= 1
-        const big = e.quality === 'perfect'
-        this.pushSpray(v, me, big ? 14 : e.quality === 'auto' ? 6 : 8, big ? 1.5 : 1)
-      } else if (e.type === 'fumble') {
-        const v = this.visuals[0]
-        const foot = v.rig.at(v.side ? 'FootR' : 'FootL', new Vector3())
-        const side = new Vector3(-Math.sin(v.yaw), 0, Math.cos(v.yaw)).multiplyScalar(v.side ? -2 : 2)
-        this.spray.emit(foot, side.add(new Vector3(0, 1.2, 0)), 10, 1.2, 0.09, 0.5)
+        this.pushSpray(v, me, 8, 1.1)
       } else if (e.type === 'shot') {
         const visual = this.visuals[e.racer]
         const target = this.targetWorld(visual.slot, e.target)
@@ -247,7 +245,8 @@ export class RaceView {
         foot.y = pos.y + 0.05
         this.spray.emit(foot, new Vector3(-Math.cos(v.yaw) * 2, 0.6, -Math.sin(v.yaw) * 2), 1, 1, 0.06, 0.4)
       }
-      if (Math.floor(v.breath) !== Math.floor(v.breath - dt * (r.motion.hr / 60) * 0.5) && (r.player || pos.distanceTo(this.camPos) < 18)) {
+      // No breath clouds from the player in the scope: they would fog the lens (the camera is at the eye).
+      if (Math.floor(v.breath) !== Math.floor(v.breath - dt * (r.motion.hr / 60) * 0.5) && !(r.player && this.scope > 0) && (r.player || pos.distanceTo(this.camPos) < 18)) {
         const head = v.rig.at('Head', new Vector3())
         const fwd = new Vector3(Math.cos(v.yaw), 0, Math.sin(v.yaw))
         head.addScaledVector(fwd, 0.22).add(new Vector3(0, 0.08, 0))
@@ -388,32 +387,36 @@ export class RaceView {
   private readonly q = new Quaternion()
 
   private updateBoards(race: Race): void {
-    const { discs, covers } = this.world.boards
+    const { discs, covers, zones } = this.world.boards
+    const black = RANGE.standingRadius
     race.racers.forEach((r, i) => {
       const v = this.visuals[i]
       const bout = r.range?.bout
       const posture = bout?.posture ?? (r.stage < 3 ? 'prone' : 'standing')
-      const radius = posture === 'prone' ? RANGE.proneRadius : RANGE.standingRadius
       for (let j = 0; j < 5; j++) {
         const k = v.slot * 5 + j
         const at = this.targetWorld(v.slot, j)
         this.q.setFromAxisAngle(UP, Math.PI)
-        discs.setMatrixAt(k, this.m.compose(at, this.q, new Vector3(radius, radius, 1)))
+        // The classic plate: every disc is the 115 mm black; prone hits must land inside the 45 mm ring.
+        discs.setMatrixAt(k, this.m.compose(at, this.q, new Vector3(black, black, 1)))
         const hit = bout ? bout.hits[j] : false
+        if (posture === 'prone' && !hit) zones.setMatrixAt(k, this.m.compose(at.clone().add(new Vector3(0, 0, -0.004)), this.q, new Vector3(RANGE.proneRadius, RANGE.proneRadius, 1)))
+        else zones.setMatrixAt(k, this.m.makeScale(0, 0, 0))
         const since = this.time - v.flips[j]
         if (!bout) v.flips[j] = -1
         if (hit) {
           // The white flap swings down over the disc with a little overshoot.
-          const t = Math.min(1, since / 0.22)
+          const t = Math.min(1, since / 0.18)
           const swing = (1 - t) * (Math.PI / 2) - Math.sin(t * Math.PI) * 0.25
           const flap = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), swing)
           const c = at.clone().add(new Vector3(0, 0, -0.012))
-          covers.setMatrixAt(k, this.m.compose(c, this.q.clone().multiply(flap), new Vector3(radius * 1.12, radius * 1.12, 1)))
+          covers.setMatrixAt(k, this.m.compose(c, this.q.clone().multiply(flap), new Vector3(black * 1.08, black * 1.08, 1)))
         } else covers.setMatrixAt(k, this.m.makeScale(0, 0, 0))
       }
     })
     discs.instanceMatrix.needsUpdate = true
     covers.instanceMatrix.needsUpdate = true
+    zones.instanceMatrix.needsUpdate = true
   }
 
   private updateCamera(race: Race, me: Racer, dt: number): void {
@@ -445,14 +448,19 @@ export class RaceView {
       pos = root.clone().addScaledVector(fwd, 5).addScaledVector(right, -1.2).add(new Vector3(0, 2.1, 0))
       look = root.clone().add(new Vector3(0, 1.1, 0))
       rate = 4
-    } else if (visit && visit.step !== 'approach' && visit.step !== 'leave') {
-      // On the mat: a three-quarter view from behind the shooter's right shoulder, then into the scope.
+    } else if (visit && (visit.step === 'setup' || visit.step === 'shoot' || (visit.step === 'approach' && visit.timer < RANGE.approach - SCOPE_CUT))) {
+      // On the mat: straight into the target view (a cut, so the five targets are up within a second).
       const proneBout = visit.bout.posture === 'prone'
-      // Broadcast angle: low behind the shooter's left shoulder (the side away from the gantry), down the range.
       pos = root.clone().add(proneBout ? new Vector3(1.5, 1.25, -2.4) : new Vector3(1.3, 1.9, -2.6))
       look = root.clone().add(proneBout ? new Vector3(-0.3, 0.5, 6) : new Vector3(-0.3, 1.3, 6))
       fov = portrait ? 58 : 44
-      if (visit.step === 'shoot') scopeWant = 1
+      scopeWant = 1
+      rate = 5
+    } else if (visit && visit.step === 'approach') {
+      // Gliding onto the mat: low behind the shooter's shoulder, down the range.
+      pos = root.clone().addScaledVector(fwd, -2.6).addScaledVector(right, 1.2).add(new Vector3(0, 1.5, 0))
+      look = root.clone().addScaledVector(fwd, 8).add(new Vector3(0, 0.6, 0))
+      fov = portrait ? 60 : 48
       rate = 5
     } else {
       // Close behind and a little above the skier, the course running on ahead (the reference frame).
@@ -473,8 +481,10 @@ export class RaceView {
     this.camPos.lerp(pos, k)
     this.camLook.lerp(look, k)
     this.camFov += (fov - this.camFov) * k
-    this.scope += (scopeWant - this.scope) * (1 - Math.exp(-dt * (scopeWant ? 7 : 10)))
-    if (this.scope > 0.98 && scopeWant) this.scope = 1
+    if (this.forceShoulder) scopeWant = 0
+    // Into the scope with a cut; out of it with a quick fade.
+    if (scopeWant) this.scope = 1
+    else this.scope += (0 - this.scope) * (1 - Math.exp(-dt * 10))
     if (this.scope < 0.01) this.scope = 0
     this.camera.position.copy(this.camPos)
     this.camera.fov = this.camFov
@@ -483,30 +493,55 @@ export class RaceView {
     if (this.scope > 0 && visit) this.applyScope(me, v)
     this.kick = Math.max(0, this.kick - dt)
     this.camera.updateProjectionMatrix()
+    // The HUD projects points (reticle, targets, markers) before the next render: keep the matrices current.
+    this.camera.updateMatrixWorld()
   }
 
-  /** The scope: the camera at the shooter's eye, zoomed on the current target, moved by the sway. */
+  /** The scope: the camera at the shooter's eye, still, the whole plate of five targets filling the lens. */
   private applyScope(me: Racer, v: Visual): void {
     const bout = me.range!.bout
-    const mat = new Vector3(matX(v.slot), 0, MAT_Z)
-    const eye = mat.clone().add(new Vector3(0, bout.posture === 'prone' ? 0.45 : 1.5, 0.3))
-    const target = this.targetWorld(v.slot, Math.min(4, bout.target))
-    const sight = sightOffset(bout, me.motion.hr)
+    const eye = new Vector3(matX(v.slot), bout.posture === 'prone' ? 0.45 : 1.5, MAT_Z + 0.3)
+    const centre = this.targetWorld(v.slot, 2)
     const recoil = this.reduceMotion ? 0 : this.kick * 0.25
-    // Board x is the shooter's right, which is world -x.
-    const aim = new Vector3(target.x - sight.x, target.y + sight.y + recoil, target.z)
-    // Field of view: about 0.75 m of board across the narrower side.
-    const span = 0.75
-    const narrow = Math.min(this.width, this.height)
-    const vSpan = (span * this.height) / narrow
-    const scopeFov = (2 * Math.atan(vSpan / 2 / (BOARD_Z - MAT_Z - 0.3)) * 180) / Math.PI
+    const dist = centre.z - eye.z
+    // Pixels per metre at the board so the plate (1.45 m) spans most of the lens.
+    const ppm = (this.lensRadius() * 2 * 0.94) / PLATE_WIDTH
+    const vFov = (2 * Math.atan(this.height / ppm / 2 / dist) * 180) / Math.PI
     const s = this.scope
     const e = s * s * (3 - 2 * s)
     this.camera.position.lerp(eye, e)
-    const look = this.camLook.clone().lerp(aim, e)
-    this.camera.fov = this.camFov + (scopeFov - this.camFov) * e
-    this.camera.lookAt(look)
+    this.camera.fov = this.camFov + (vFov - this.camFov) * e
+    this.camera.lookAt(this.camLook.clone().lerp(centre.clone().add(new Vector3(0, recoil, 0)), e))
   }
+
+  /** Radius of the scope's lens on screen in CSS pixels (the HUD draws the lens at the same size). */
+  lensRadius(): number {
+    return this.portrait ? Math.min(this.width * 0.49, this.height * 0.4) : Math.min(this.width * 0.46, this.height * 0.45)
+  }
+
+  /** The sight and targets on screen while in the scope: where a shot would aim, and pixels per board metre. */
+  scopeView(race: Race): { aim: Projected; targets: Projected[]; ppm: number } | null {
+    const me = player(race)
+    if (!me.range || this.scope <= 0) return null
+    const v = this.visuals[0]
+    const bout = me.range.bout
+    const target = this.targetWorld(v.slot, Math.min(4, bout.target))
+    const sight = sightOffset(bout, me.motion.hr)
+    // Board x is the shooter's right, which is world -x.
+    const aim = this.toScreen(new Vector3(target.x - sight.x, target.y + sight.y, target.z))
+    const edge = this.toScreen(target.clone().add(new Vector3(-0.5, 0, 0)))
+    const mid = this.toScreen(target)
+    return { aim, targets: [0, 1, 2, 3, 4].map((j) => this.toScreen(this.targetWorld(v.slot, j))), ppm: Math.abs(edge.x - mid.x) * 2 }
+  }
+
+  /** World point on the board for a shot (for the miss marker). */
+  shotScreen(target: number, x: number, y: number): Projected {
+    const t = this.targetWorld(this.visuals[0].slot, target)
+    return this.toScreen(new Vector3(t.x - x, t.y + y, t.z))
+  }
+
+  /** Captures: hold the over-the-shoulder view on the mat instead of the scope. */
+  forceShoulder = false
 
   get scopeAmount(): number {
     return this.scope

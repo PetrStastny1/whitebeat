@@ -43,51 +43,69 @@ test('no input still moves the skier at recovery pace and the heart settles', ()
   assert.ok(me.motion.hr < HEART.start)
 })
 
-test('a press on the closed ring is perfect; a press right after a push is a fumble that costs heart', () => {
+test('holding pushes once per stride at once; releasing glides with no pushes and tucks on a descent', () => {
   const race = newRace(1)
   run(race, COUNTDOWN + 0.01)
-  race.control.ring = 0.95
   stepRace(race, press, STEP)
-  assert.ok(race.events.some((e) => e.type === 'push' && e.quality === 'perfect'))
-  assert.ok(race.control.ring < 0.1)
+  assert.ok(race.events.some((e) => e.type === 'push'))
   race.events.length = 0
-  const hr = player(race).motion.hr
-  stepRace(race, NO_INPUT, STEP)
-  stepRace(race, press, STEP)
-  assert.ok(race.events.some((e) => e.type === 'fumble'))
-  assert.ok(player(race).motion.hr > hr + 1)
-})
-
-test('holding the finger strides by itself, and tucks on a descent', () => {
-  const race = newRace(1)
-  run(race, COUNTDOWN + 4, () => hold)
-  assert.ok(race.control.autos >= 4)
+  run(race, 4, () => hold)
+  assert.ok(race.control.pushes >= 6 && race.control.pushes <= 8, `pushes ${race.control.pushes}`)
+  const pushes = race.control.pushes
+  run(race, 2)
+  assert.equal(race.control.pushes, pushes)
   const me = player(race)
   me.s = 140
-  run(race, 0.5, () => hold)
+  run(race, 0.2)
   assert.equal(me.motion.tuck, true)
+  run(race, 0.2, () => hold)
+  assert.equal(me.motion.tuck, false)
 })
 
-test('rhythm beats holding, holding beats mashing and idling; mashing runs the heart into the red', () => {
-  const finish = (style: 'rhythm' | 'hold' | 'masher' | 'idle') => {
-    const race = newRace(3)
-    const thumb = newThumb(style, 'patient', 5)
-    let peak = 0
-    for (let i = 0; i < 60 * 400 && !race.done; i++) {
-      stepRace(race, thumbInput(thumb, race, STEP), STEP)
-      race.events.length = 0
-      peak = Math.max(peak, player(race).motion.hr)
-    }
-    return { time: player(race).finishTime ?? Infinity, peak }
+test('tapping is no faster than holding: a push needs a full stride', () => {
+  const pushes = (input: (i: number) => Input) => {
+    const race = newRace(1)
+    run(race, COUNTDOWN + 0.01)
+    for (let i = 0; i < 60 * 6; i++) stepRace(race, input(i), STEP)
+    return race.control.pushes
   }
-  const rhythm = finish('rhythm')
+  const held = pushes(() => hold)
+  const mashed = pushes((i) => (i % 6 === 0 ? press : i % 6 < 3 ? hold : NO_INPUT))
+  assert.ok(mashed <= held, `${mashed} vs ${held}`)
+})
+
+test('the first race waits on the line until the player holds', () => {
+  const race = newRace(1, { waitForHold: true })
+  run(race, COUNTDOWN + 2)
+  assert.equal(race.clock, 0)
+  assert.ok(race.racers.every((r) => r.motion.v === 0))
+  run(race, 1, () => hold)
+  assert.ok(race.clock > 0.9 && player(race).s > -10)
+})
+
+test('managing the heart beats holding all the way; holding beats idling; holding all the way runs into the red', () => {
+  const finish = (style: 'smart' | 'hold' | 'idle') => {
+    let total = 0
+    let peak = 0
+    for (const seed of [3, 4, 5, 6]) {
+      const race = newRace(seed)
+      const thumb = newThumb(style, 'naive', seed)
+      for (let i = 0; i < 60 * 400 && !race.done; i++) {
+        stepRace(race, thumbInput(thumb, race), STEP)
+        race.events.length = 0
+        peak = Math.max(peak, player(race).motion.hr)
+      }
+      total += player(race).finishTime ?? Infinity
+    }
+    return { time: total / 4, peak }
+  }
+  const smart = finish('smart')
   const held = finish('hold')
-  const mash = finish('masher')
   const idle = finish('idle')
-  assert.ok(rhythm.time < held.time, `${rhythm.time} vs ${held.time}`)
-  assert.ok(held.time < mash.time)
-  assert.ok(mash.time < idle.time)
-  assert.ok(mash.peak >= HEART.red)
+  assert.ok(smart.time < held.time, `${smart.time} vs ${held.time}`)
+  assert.ok(held.time < idle.time)
+  assert.ok(held.peak >= HEART.red)
+  assert.ok(smart.peak < HEART.red + 4)
 })
 
 test('a lap ends at the range; misses send the skier round the penalty loop; three laps finish the race', () => {
@@ -128,9 +146,9 @@ test('a lap ends at the range; misses send the skier round the penalty loop; thr
 test('the same seed and inputs replay the same race', () => {
   const play = () => {
     const race = newRace(9)
-    const thumb = newThumb('hybrid', 'patient', 4)
+    const thumb = newThumb('smart', 'patient', 4)
     for (let i = 0; i < 60 * 80; i++) {
-      stepRace(race, thumbInput(thumb, race, STEP), STEP)
+      stepRace(race, thumbInput(thumb, race), STEP)
       race.events.length = 0
     }
     return race.racers.map((r) => [r.stage, r.s.toFixed(4), r.motion.hr.toFixed(4)])
@@ -139,7 +157,7 @@ test('the same seed and inputs replay the same race', () => {
 })
 
 test('drafting a rival in the same groove lowers the heart load', () => {
-  const race = newRace(1, 1)
+  const race = newRace(1, { rivals: 1 })
   run(race, COUNTDOWN + 0.01)
   const [me, rival] = race.racers
   rival.s = 10

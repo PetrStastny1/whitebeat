@@ -1,5 +1,5 @@
 {
-  "title.tagline": "Lyžuj v rytmu. Zklidni srdce. Střílej mezi údery.",
+  "title.tagline": "Drž a odrážej se. Pusť a vydechni. Střílej mezi údery.",
   "title.play": "Závodit",
   "title.best": "Rekord {time}",
   "title.coins": "{coins} mincí",
@@ -12,15 +12,10 @@
   "hud.bpm": "tepů",
   "hud.penalty": "Trestné kolo",
   "hud.clean": "Čistá!",
-  "hud.perfect": "Přesně",
-  "hud.good": "Dobře",
-  "hud.early": "Brzy",
-  "hud.slip": "Uklouznutí",
   "hud.go": "Start",
   "hud.wind": "Vítr",
-  "hint.tap": "Ťukni, když se kruh zavře",
-  "hint.hold": "Drž a jeď v klidu · z kopce sjezdový postoj",
-  "hint.shoot": "Drž a zklidni · pusť a vystřel",
+  "hint.hold": "Drž a jeď",
+  "hint.shoot": "Ťukni na terč",
   "pause.title": "Pauza",
   "pause.resume": "Pokračovat",
   "pause.quit": "Ukončit závod",
@@ -41,5 +36,12 @@
   "hud.energy": "Energie",
   "hud.hr": "Tep",
   "hud.shooting": "Střelba",
-  "hud.range": "Střelnice"
+  "hud.range": "Střelnice",
+  "hint.release": "Pusť · klouzej",
+  "hint.calm": "Klidné srdce · klidná muška",
+  "ctl.push": "Odraz",
+  "ctl.glide": "Klouzání",
+  "hud.zone.calm": "Klid",
+  "hud.zone.race": "Závod",
+  "hud.zone.red": "Červená"
 }

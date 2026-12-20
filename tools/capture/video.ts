@@ -47,7 +47,7 @@ const skip = async (test: (r: Awaited<ReturnType<typeof race>>) => boolean) => {
 }
 await shoot(50)
 await page.getByTestId('play').click()
-await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
+await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
 await shoot(95)
 await shoot(150, 1)
 await until((r) => r.s > 40, 2)

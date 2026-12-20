@@ -28,7 +28,7 @@ for (const shot of shots.length ? shots : ['ski:236']) {
   // EVAL: a snippet run once the game is up (experiments, e.g. "whitebeat.view.world.forest.near = 0").
   if (process.env.EVAL) await page.evaluate(`(() => { const whitebeat = window.whitebeat; ${process.env.EVAL} })()`)
   await page.getByTestId('play').click()
-  await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
+  await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
   await step(100)
   if (where === 'range' || where === 'range2') {
     await page.evaluate((l) => (window as any).whitebeat.toLapEnd(l), where === 'range' ? 1 : 2)

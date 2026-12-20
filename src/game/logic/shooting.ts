@@ -60,7 +60,7 @@ export function breathFactor(held: number): number {
 }
 
 /** Sway scale for a heart rate (1 at 150 bpm). */
-export const heartSway = (hr: number): number => Math.max(0.3, Math.min(1.8, (hr - 62) / 88))
+export const heartSway = (hr: number): number => Math.max(0.3, Math.min(2, (hr - 90) / 60))
 
 /** Where the sight points now, relative to the current target's centre (before the wind). */
 export function sightOffset(b: Bout, hr: number): { x: number; y: number } {

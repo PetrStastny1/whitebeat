@@ -1,11 +1,11 @@
-import { EFFORT_TAU, HEART, LANE_SHIFT, RING, SPEED } from './config.ts'
+import { EFFORT_TAU, HEART, LANE_SHIFT, SPEED, STRIDE } from './config.ts'
 
 /** Pure skiing physics shared by the player and the rivals. */
 
 export interface Motion {
   /** Metres per second along the track. */
   v: number
-  /** Leaky average of push quality: 1 = a perfect push on every ring. */
+  /** Leaky average of push quality: 1 = a full push on every stride. */
   effort: number
   /** Beats per minute. */
   hr: number
@@ -20,10 +20,10 @@ export interface Motion {
 export const newMotion = (lane = 0): Motion => ({ v: 0, effort: 0, hr: HEART.start, red: 0, tuck: false, lane, laneX: lane })
 
 /** Stride period at a gradient: shorter strides uphill, longer downhill. */
-export function ringPeriod(grade: number): number {
-  if (grade > 0.01) return RING.flat + (RING.uphill - RING.flat) * Math.min(1, grade / 0.07)
-  if (grade < -0.01) return RING.flat + (RING.downhill - RING.flat) * Math.min(1, -grade / 0.07)
-  return RING.flat
+export function stridePeriod(grade: number): number {
+  if (grade > 0.01) return STRIDE.flat + (STRIDE.uphill - STRIDE.flat) * Math.min(1, grade / 0.07)
+  if (grade < -0.01) return STRIDE.flat + (STRIDE.downhill - STRIDE.flat) * Math.min(1, -grade / 0.07)
+  return STRIDE.flat
 }
 
 /** Effort added by one push, so pushes of quality q on every ring average to effort q. */

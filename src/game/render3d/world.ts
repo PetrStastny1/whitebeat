@@ -17,6 +17,7 @@ import {
   MeshLambertMaterial,
   Object3D,
   PlaneGeometry,
+  RingGeometry,
   Scene,
   SRGBColorSpace,
   Vector3,
@@ -56,6 +57,8 @@ export interface Boards {
   discs: InstancedMesh
   /** White flaps that flip over a hit disc. */
   covers: InstancedMesh
+  /** Prone hit-zone rings inside the discs. */
+  zones: InstancedMesh
 }
 
 export const SLOTS = 6
@@ -238,28 +241,34 @@ function range(scene: Scene): Boards {
   berm.position.set(RANGE_X, -3.1, BOARD_Z + 3.2)
   berm.receiveShadow = true
   group.add(berm)
-  // Target bank: a dark steel housing with a white face per lane, numbers above, snow on top.
-  const faceTex = canvasTexture(512, 128, (g) => {
-    const grad = g.createLinearGradient(0, 0, 0, 128)
-    grad.addColorStop(0, '#fbfcfe')
-    grad.addColorStop(1, '#e3e8f0')
+  // Target bank: a dark steel housing with a white plate per lane (the classic look: five big black discs are
+  // drawn on top as instances, their numbers under them), a red band on top. Drawn sharp enough for the scope.
+  const faceTex = canvasTexture(2048, 512, (g) => {
+    const grad = g.createLinearGradient(0, 0, 0, 512)
+    grad.addColorStop(0, '#ffffff')
+    grad.addColorStop(1, '#eef2f7')
     g.fillStyle = grad
-    g.fillRect(0, 0, 512, 128)
+    g.fillRect(0, 0, 2048, 512)
     g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    // 1.45 m across 2048 px: 1412 px per metre; targets 0.25 m apart, centred 0.02 m above the plate's middle.
+    const ppm = 2048 / 1.45
     for (let j = 0; j < 5; j++) {
-      const x = 512 / 2 + (j - 2) * 88
-      // A thin ring round each target (the large standing size) and its number.
-      g.strokeStyle = 'rgba(40,50,70,0.35)'
-      g.lineWidth = 2
+      const x = 1024 + (j - 2) * 0.25 * ppm
+      // A grey collar round each disc and its number under it (1 is the shooter's leftmost: the face is turned).
+      g.strokeStyle = 'rgba(30,40,60,0.28)'
+      g.lineWidth = 6
       g.beginPath()
-      g.arc(x, 64, 20, 0, Math.PI * 2)
+      g.arc(x, 256 - 0.02 * ppm, 0.0575 * ppm + 14, 0, Math.PI * 2)
       g.stroke()
-      g.fillStyle = '#7d8798'
-      g.font = '700 20px system-ui, sans-serif'
-      g.fillText(String(5 - j), x, 118)
+      g.fillStyle = '#1a2233'
+      g.font = '800 64px system-ui, sans-serif'
+      g.fillText(String(5 - j), x, 452)
     }
     g.fillStyle = '#c8102e'
-    g.fillRect(0, 0, 512, 6)
+    g.fillRect(0, 0, 2048, 26)
+    g.fillStyle = '#c8102e'
+    g.fillRect(0, 498, 2048, 14)
   })
   const housing = new InstancedMesh(new BoxGeometry(1.62, 0.46, 0.3), new MeshLambertMaterial({ color: '#3a4656' }), SLOTS)
   const faces = new InstancedMesh(new PlaneGeometry(1.45, 0.36), new MeshBasicMaterial({ map: faceTex }), SLOTS)
@@ -295,14 +304,16 @@ function range(scene: Scene): Boards {
     plate.position.set(matX(i), BOARD_Y + 0.5, BOARD_Z + 0.05)
     group.add(plate)
   }
-  const discs = new InstancedMesh(new CircleGeometry(1, 32), new MeshBasicMaterial({ color: '#0b0e14' }), SLOTS * 5)
-  const covers = new InstancedMesh(new CircleGeometry(1, 32), new MeshBasicMaterial({ color: '#ffffff' }), SLOTS * 5)
-  for (const mesh of [discs, covers]) {
+  const discs = new InstancedMesh(new CircleGeometry(1, 48), new MeshBasicMaterial({ color: '#07090d' }), SLOTS * 5)
+  const covers = new InstancedMesh(new CircleGeometry(1, 48), new MeshBasicMaterial({ color: '#ffffff' }), SLOTS * 5)
+  // Prone: the hit zone (45 mm) inside the 115 mm black, a thin grey ring.
+  const zones = new InstancedMesh(new RingGeometry(0.86, 1, 48), new MeshBasicMaterial({ color: '#5d6676' }), SLOTS * 5)
+  for (const mesh of [discs, covers, zones]) {
     mesh.frustumCulled = false
     group.add(mesh)
   }
   scene.add(group)
-  return { discs, covers }
+  return { discs, covers, zones }
 }
 
 /** Wind flags along the range, pointing where the wind blows (rotated each frame by the view). */

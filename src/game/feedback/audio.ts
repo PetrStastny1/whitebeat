@@ -1,6 +1,6 @@
 /**
  * Synthesised sounds (no files): a soft heartbeat thump on the range, the rifle's crack, a bright ping on a
- * hit, a swish for a perfect stride and countdown beeps. Everything the sounds say is also on screen.
+ * hit, a soft swish for each push and countdown beeps. Everything the sounds say is also on screen.
  */
 export class Sound {
   private ctx: AudioContext | null = null
@@ -64,8 +64,9 @@ export class Sound {
     this.tone(1320, 0.25, 'triangle', 0.18, 1.02)
   }
 
-  perfect(): void {
-    this.noise(0.12, 0.25, 3200)
+  /** A soft swish on each push (the stride you hold). */
+  push(): void {
+    this.noise(0.08, 0.08, 2400)
   }
 
   beep(high: boolean): void {

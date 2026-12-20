@@ -1,7 +1,7 @@
-import { HEART, LAPS, RANGE, RING } from '../game/logic/config.ts'
+import { HEART, LAPS, RANGE } from '../game/logic/config.ts'
 import { FINISHED, gapToNext, isLap, isPenalty, isRange, lapOf, placeOf, player, type Race, type RaceEvent } from '../game/logic/race.ts'
-import { breathFactor } from '../game/logic/shooting.ts'
-import { heightAt, LAP_LENGTH, planAt, sectionAt } from '../game/logic/track.ts'
+import { breathFactor, heartSway } from '../game/logic/shooting.ts'
+import { gradeAt, heightAt, LAP_LENGTH, planAt } from '../game/logic/track.ts'
 import type { RaceView } from '../game/render3d/view.ts'
 import { locale, t } from '../i18n/i18n.ts'
 
@@ -24,6 +24,20 @@ const ICON_PODIUM = `<svg viewBox="0 0 36 32" aria-hidden="true"><g fill="none" 
 const ICON_FLAG = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 30V3" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M7 4h20v14H7z" fill="#fff"/><g fill="#0a1a33"><path d="M7 4h5v4.7H7zM17 4h5v4.7h-5zM12 8.7h5v4.6h-5zM22 8.7h5v4.6h-5zM7 13.3h5V18H7zM17 13.3h5V18h-5z"/></g></svg>`
 const ICON_TARGET = `<svg viewBox="0 0 32 32" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="16" cy="16" r="12"/><circle cx="16" cy="16" r="6.5"/></g><circle cx="16" cy="16" r="2.4" fill="currentColor"/></svg>`
 const HEART_PATH = 'M17 30 C17 30 3 21 3 11.5 C3 6.5 7 3 11 3 C13.8 3 15.8 4.6 17 6.6 C18.2 4.6 20.2 3 23 3 C27 3 31 6.5 31 11.5 C31 21 17 30 17 30 Z'
+
+/** Heart dial: a half circle from 60 to 200 bpm, centre (60, 60), radius 48 in a 120 × 68 box. */
+const DIAL = { lo: 60, hi: 200, cx: 60, cy: 60, r: 48 }
+function dialPoint(bpm: number, r = DIAL.r): [number, number] {
+  const a = Math.PI * (1 - (Math.min(DIAL.hi, Math.max(DIAL.lo, bpm)) - DIAL.lo) / (DIAL.hi - DIAL.lo))
+  return [DIAL.cx + Math.cos(a) * r, DIAL.cy - Math.sin(a) * r]
+}
+function dialArc(from: number, to: number): string {
+  const [x0, y0] = dialPoint(from)
+  const [x1, y1] = dialPoint(to)
+  return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${DIAL.r} ${DIAL.r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`
+}
+/** A small sight over a black disc: it wobbles as much as the rifle would at this heart rate. */
+const ICON_SIGHT = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="7" fill="#0b0e14" stroke="#fff" stroke-width="2"/><g class="wob" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="20" cy="20" r="11"/><path d="M20 3v8M20 29v8M3 20h8M29 20h8"/></g></svg>`
 
 /** Gauge arc: 270° sweep, radius 44 in a 100 × 100 box. */
 const GAUGE_LEN = 2 * Math.PI * 44 * 0.75
@@ -68,7 +82,9 @@ export class Hud {
   private readonly heart: HTMLElement
   private readonly heartIcon: SVGElement
   private readonly bpm: HTMLElement
-  private readonly hrBar: HTMLElement
+  private readonly needle: SVGLineElement
+  private readonly zoneName: HTMLElement
+  private readonly sight: HTMLElement
   private readonly energy: HTMLElement
   private readonly speed: HTMLElement
   private readonly gauge: SVGCircleElement
@@ -84,17 +100,17 @@ export class Hud {
   private readonly profileDot: SVGCircleElement
   private readonly marker: HTMLElement
   private readonly markerDist: HTMLElement
-  private readonly ring: HTMLElement
-  private readonly ringClosing: SVGCircleElement
-  private readonly streak: SVGTextElement
   private readonly tuck: HTMLElement
-  private readonly hint: HTMLElement
+  private readonly coach: HTMLElement
+  private readonly ctl: HTMLElement
   private readonly countdown: HTMLElement
   private readonly banner: HTMLElement
   private readonly scope: HTMLElement
   private readonly rim: HTMLElement
-  private readonly cross: HTMLElement
+  private readonly reticle: HTMLElement
+  private readonly aperture: SVGCircleElement
   private readonly breath: SVGCircleElement
+  private readonly fx: HTMLElement
   private readonly pips: HTMLElement
   private readonly wind: HTMLElement
   readonly pauseButton: HTMLButtonElement
@@ -102,8 +118,11 @@ export class Hud {
   private readonly profileHi: number
   private beatClock = 0
   private lastCount = 99
-  private perfects = 0
-  private tucked = false
+  /** First race: the coach (ghost hand) and the control pictogram. */
+  tutorial = false
+  private readonly coached = new Set<string>()
+  private coachStep = ''
+  private releasedOnDescent = 0
   private lastStage = -1
   private lastRows = ''
 
@@ -135,8 +154,14 @@ export class Hud {
         <div class="hcard bars">
           <div class="label">${t('hud.energy')}</div>
           <div class="bar energy"><i></i></div>
-          <div class="heart" data-testid="heart" data-zone="calm"><svg viewBox="0 0 34 34" aria-hidden="true"><path class="icon" d="${HEART_PATH}"/></svg><span class="label">${t('hud.hr')}</span><b class="bpm num" data-testid="bpm">0</b></div>
-          <div class="bar hr"><i></i></div>
+          <div class="heart" data-testid="heart" data-zone="">
+            <svg class="dial" viewBox="0 0 120 66" aria-hidden="true">
+              <path class="z calm" d="${dialArc(DIAL.lo, HEART.calm - 1)}"/><path class="z race" d="${dialArc(HEART.calm + 1, HEART.red - 1)}"/><path class="z red" d="${dialArc(HEART.red + 1, DIAL.hi)}"/>
+              <line class="needle" x1="60" y1="60" x2="60" y2="20"/><circle class="hub" cx="60" cy="60" r="5"/>
+            </svg>
+            <div class="read"><svg viewBox="0 0 34 34" aria-hidden="true"><path class="icon" d="${HEART_PATH}"/></svg><b class="bpm num" data-testid="bpm">0</b></div>
+            <div class="zone"><span class="ico sight">${ICON_SIGHT}</span><span class="name"></span></div>
+          </div>
         </div>
       </div>
       <div class="hcard progress-card">
@@ -146,25 +171,34 @@ export class Hud {
         <div class="rows" data-testid="shooting"></div>
       </div>
       <div class="range-marker" data-testid="range-marker" hidden><div class="tag"><span class="ico">${ICON_TARGET}</span><div><b>${t('hud.range')}</b><small class="num"></small></div></div><div class="arrow"></div></div>
-      <div class="ring" data-testid="ring" hidden>
-        <svg viewBox="0 0 150 150"><circle class="target" cx="75" cy="75" r="30"/><circle class="closing" cx="75" cy="75" r="70"/><text class="streak" x="75" y="132" text-anchor="middle"></text></svg>
-      </div>
       <div class="tuck" data-testid="tuck" hidden><span>⌄</span><span>⌄</span><span>⌄</span></div>
       <div class="banner hcard" data-testid="penalty" hidden></div>
       <div class="scope" data-testid="scope">
-        <div class="mask"></div><div class="rim"></div>
-        <div class="cross"><svg viewBox="0 0 120 120"><circle class="ringsight" cx="60" cy="60" r="20"/><line class="hair" x1="0" y1="60" x2="36" y2="60"/><line class="hair" x1="84" y1="60" x2="120" y2="60"/><line class="hair" x1="60" y1="84" x2="60" y2="120"/><circle class="breath" cx="60" cy="60" r="27" stroke-dasharray="0 999"/></svg></div>
+        <div class="tube"></div>
+        <div class="lens">
+          <div class="fx"></div>
+          <div class="reticle"><svg viewBox="-100 -100 200 200" aria-hidden="true">
+            <path class="thin" d="M-100 0H100M0 -100V100"/>
+            <path class="post" d="M-100 0H-78M78 0H100M0 40V100"/>
+            <circle class="aperture" r="22"/><circle class="breath" r="30" stroke-dasharray="0 999"/>
+          </svg></div>
+          <div class="glass"></div>
+        </div>
+        <div class="rim"></div>
         <div class="pips" data-testid="targets"></div>
         <div class="wind" data-testid="wind"></div>
       </div>
-      <div class="hint" data-testid="hint" hidden><div class="hand">${HAND}</div><div class="caption"></div></div>
+      <div class="coach" data-testid="coach" hidden><div class="ghost">${HAND}<i class="ring1"></i><i class="ring2"></i></div><div class="cap"></div></div>
+      <div class="ctl" data-testid="control-hint" hidden><span class="hand">${HAND}</span><b></b></div>
       <div class="countdown" data-testid="countdown"></div>
       <button class="pause-button" data-testid="pause-button" aria-label="${t('pause.button')}"><svg viewBox="0 0 18 18"><rect x="3" y="2" width="4" height="14" rx="1"/><rect x="11" y="2" width="4" height="14" rx="1"/></svg></button>`
     const q = <T extends Element>(sel: string) => root.querySelector(sel) as T
     this.heart = q('.heart')
-    this.heartIcon = q('.heart svg')
+    this.heartIcon = q('.heart .read svg')
     this.bpm = q('.bpm')
-    this.hrBar = q('.bar.hr i')
+    this.needle = q('.heart .needle')
+    this.zoneName = q('.heart .zone .name')
+    this.sight = q('.heart .sight')
     this.energy = q('.bar.energy i')
     this.speed = q('.gauge .speed')
     this.gauge = q('.gauge .value')
@@ -180,17 +214,17 @@ export class Hud {
     this.profileDot = q('.profile .dot')
     this.marker = q('.range-marker')
     this.markerDist = q('.range-marker small')
-    this.ring = q('.ring')
-    this.ringClosing = q('.ring .closing')
-    this.streak = q('.ring .streak')
     this.tuck = q('.tuck')
-    this.hint = q('.hint')
+    this.coach = q('.coach')
+    this.ctl = q('.ctl')
     this.countdown = q('.countdown')
     this.banner = q('.banner')
     this.scope = q('.scope')
     this.rim = q('.scope .rim')
-    this.cross = q('.scope .cross')
+    this.reticle = q('.scope .reticle')
+    this.aperture = q('.scope .aperture')
     this.breath = q('.scope .breath')
+    this.fx = q('.scope .fx')
     this.pips = q('.scope .pips')
     this.wind = q('.scope .wind')
     this.pauseButton = q('.pause-button')
@@ -199,8 +233,10 @@ export class Hud {
   }
 
   reset(): void {
-    this.perfects = 0
-    this.tucked = false
+    this.coached.clear()
+    this.coachStep = ''
+    this.releasedOnDescent = 0
+    this.fx.innerHTML = ''
     this.lastCount = 99
     this.lastStage = -1
     this.lastRows = ''
@@ -209,14 +245,21 @@ export class Hud {
 
   events(events: readonly RaceEvent[], view: RaceView): void {
     for (const e of events) {
-      if (e.type === 'push' && e.racer === 0 && e.quality !== 'auto') {
-        if (e.quality === 'perfect') this.perfects++
-        this.popup(view, t(`hud.${e.quality}`), e.quality)
-      } else if (e.type === 'fumble') this.popup(view, t('hud.slip'), 'slip')
-      else if (e.type === 'beat') {
+      if (e.type === 'beat') {
         this.rim.removeAttribute('data-beat')
         void this.rim.offsetWidth
         this.rim.setAttribute('data-beat', '')
+      } else if (e.type === 'shot' && e.racer === 0) {
+        // A hit: the disc flashes white with a pop. A miss: a red mark where the shot went (and a red dot in the row).
+        const lens = this.fx.getBoundingClientRect()
+        const at = e.hit ? view.scopeView(this.raceRef!)?.targets[e.target] : view.shotScreen(e.target, e.x, e.y)
+        if (!at) continue
+        const fx = document.createElement('i')
+        fx.className = e.hit ? 'flash' : 'missmark'
+        fx.style.left = `${(at.x - lens.left).toFixed(1)}px`
+        fx.style.top = `${(at.y - lens.top).toFixed(1)}px`
+        this.fx.append(fx)
+        setTimeout(() => fx.remove(), e.hit ? 700 : 1600)
       } else if (e.type === 'clean' && e.racer === 0) {
         const c = document.createElement('div')
         c.className = 'clean'
@@ -229,19 +272,10 @@ export class Hud {
     }
   }
 
-  private popup(view: RaceView, text: string, kind: string): void {
-    const a = view.playerAnchor().head
-    const p = document.createElement('div')
-    p.className = 'popup'
-    p.dataset.q = kind
-    p.textContent = text
-    p.style.left = `${a.x}px`
-    p.style.top = `${a.y - 20}px`
-    this.root.append(p)
-    setTimeout(() => p.remove(), 720)
-  }
+  private raceRef: Race | null = null
 
   update(race: Race, view: RaceView, dt: number): void {
+    this.raceRef = race
     const me = player(race)
     const m = me.motion
     // Heart: pulse at its own rate; the bar and the zone (colour plus a hatched bar and a shake in the red).
@@ -250,9 +284,16 @@ export class Hud {
     const pulse = 1 + Math.exp(-phase * 9) * 0.25
     this.heartIcon.style.transform = `scale(${pulse.toFixed(3)})`
     this.bpm.textContent = String(Math.round(m.hr))
-    this.heart.dataset.zone = m.hr >= HEART.red ? 'red' : m.hr >= HEART.calm ? 'race' : 'calm'
-    this.hrBar.parentElement!.dataset.zone = this.heart.dataset.zone
-    this.hrBar.style.width = `${Math.max(4, Math.min(100, ((m.hr - 60) / (HEART.max - 60)) * 100)).toFixed(1)}%`
+    const zone = m.hr >= HEART.red ? 'red' : m.hr >= HEART.calm ? 'race' : 'calm'
+    if (this.heart.dataset.zone !== zone) {
+      this.heart.dataset.zone = zone
+      this.zoneName.textContent = t(`hud.zone.${zone}`)
+    }
+    const [nx, ny] = dialPoint(m.hr, 40)
+    this.needle.setAttribute('x2', nx.toFixed(1))
+    this.needle.setAttribute('y2', ny.toFixed(1))
+    // The sight icon wobbles as much as the rifle would at this heart rate (standing): calm = still.
+    this.sight.style.setProperty('--wob', `${(heartSway(m.hr) * 3.2).toFixed(2)}px`)
     // Energy: drains in the red zone and with the acid that builds there, refills while calm.
     const energy = Math.max(0.05, Math.min(1, 1 - Math.max(0, m.hr - HEART.calm) / (HEART.max - HEART.calm) * 0.55 - (m.red / HEART.acidAfter) * 0.4))
     this.energy.style.width = `${(energy * 100).toFixed(1)}%`
@@ -336,23 +377,10 @@ export class Hud {
         this.countdown.innerHTML = `<span>${n}</span>`
       }
     } else if (race.clock > 1.2 && this.countdown.innerHTML) this.countdown.innerHTML = ''
-    // The stride ring under the skier.
     const skiing = (isLap(me.stage) || isPenalty(me.stage)) && race.clock >= 0
     const anchor = view.playerAnchor()
-    this.ring.hidden = !skiing || m.tuck
-    if (skiing) {
-      const c = race.control
-      const closing = Math.min(1, c.ring)
-      const r = 30 + (1 - closing) * 40
-      this.ringClosing.setAttribute('r', r.toFixed(1))
-      this.ring.toggleAttribute('data-window', c.ring >= RING.perfect && c.ring <= RING.late)
-      this.ring.toggleAttribute('data-auto', c.down && c.holdTime > 0.2)
-      this.streak.textContent = c.streak > 1 ? '›'.repeat(Math.min(5, c.streak - 1)) : ''
-      this.ring.style.transform = `translate(${anchor.feet.x.toFixed(1)}px, ${anchor.feet.y.toFixed(1)}px) scale(${view.portrait ? 0.82 : 1})`
-    }
     this.tuck.hidden = !(skiing && m.tuck)
     if (skiing && m.tuck) {
-      this.tucked = true
       this.tuck.style.transform = `translate(${anchor.feet.x.toFixed(1)}px, ${(anchor.feet.y - 30).toFixed(1)}px)`
     }
     // Penalty flags.
@@ -361,10 +389,11 @@ export class Hud {
       this.banner.hidden = false
       this.banner.innerHTML = `<span>${t('hud.penalty')}</span><span class="flags" aria-label="${left}">${'⚑'.repeat(Math.max(0, left))}</span>`
     } else this.banner.hidden = true
-    // The scope.
+    // The scope: the lens shows the whole plate; the reticle moves over it with the sway.
     const scopeOn = view.scopeAmount > 0.6 && isRange(me.stage)
     this.scope.toggleAttribute('data-on', scopeOn)
     this.root.toggleAttribute('data-scope', scopeOn)
+    this.scope.style.setProperty('--r', `${view.lensRadius().toFixed(1)}px`)
     if (isRange(me.stage)) {
       const bout = me.range!.bout
       Array.from(this.pips.children).forEach((pip, j) => {
@@ -373,44 +402,84 @@ export class Hud {
       })
       const clicks = Math.abs(bout.wind)
       const arrow = bout.wind === 0 ? '' : `<svg viewBox="0 0 30 22"><path d="${bout.wind > 0 ? 'M2 11h20M15 4l8 7-8 7' : 'M28 11H8M15 4l-8 7 8 7'}" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`
-      this.wind.innerHTML = `<span>${t('hud.wind')}</span>${arrow}<span class="num">${clicks === 0 ? '0' : clicks}</span>`
+      const windHtml = `<span>${t('hud.wind')}</span>${arrow}<span class="num">${clicks === 0 ? '0' : clicks}</span>`
+      if (this.wind.innerHTML !== windHtml) this.wind.innerHTML = windHtml
       this.wind.dataset.wind = String(bout.wind)
-      // Breath: the ring fills while the breath is held, cyan while calm, dashed red when held too long.
-      const held = bout.held
-      const frac = Math.min(1, held / RANGE.breath.hold)
-      const len = 2 * Math.PI * 27
-      this.breath.setAttribute('stroke-dasharray', `${(frac * len).toFixed(1)} ${len.toFixed(1)}`)
-      this.cross.toggleAttribute('data-long', held > RANGE.breath.hold || breathFactor(held) > 1)
-    }
-    this.updateHint(race, scopeOn)
+      const sv = scopeOn ? view.scopeView(race) : null
+      const shooting = me.range!.step === 'shoot' && bout.shots.length < 5
+      this.reticle.toggleAttribute('data-live', shooting)
+      if (sv) {
+        const r = view.lensRadius()
+        const lensX = innerWidth / 2 - r
+        const lensY = innerHeight / 2 - r
+        // The reticle's svg spans 200 units across the lens diameter; the aperture rings the black disc.
+        this.reticle.style.width = this.reticle.style.height = `${(r * 2).toFixed(1)}px`
+        this.reticle.style.transform = `translate(${(sv.aim.x - lensX - r).toFixed(1)}px, ${(sv.aim.y - lensY - r).toFixed(1)}px)`
+        const unit = 100 / r
+        this.aperture.setAttribute('r', (RANGE.standingRadius * sv.ppm * 1.45 * unit).toFixed(2))
+        this.breath.setAttribute('r', (RANGE.standingRadius * sv.ppm * 1.85 * unit).toFixed(2))
+        // Breath: the ring fills while the breath is held, cyan while calm, dashed red when held too long.
+        const len = 2 * Math.PI * Number(this.breath.getAttribute('r'))
+        const frac = Math.min(1, bout.held / RANGE.breath.hold)
+        this.breath.setAttribute('stroke-dasharray', `${(frac * len).toFixed(1)} ${len.toFixed(1)}`)
+        this.reticle.toggleAttribute('data-long', bout.held > RANGE.breath.hold || breathFactor(bout.held) > 1)
+      }
+    } else if (this.fx.childElementCount) this.fx.innerHTML = ''
+    this.updateCoach(race, view, scopeOn, dt)
   }
 
-  /** Hints: the hand shows the gesture; a short caption backs it up. They retire once the player has it. */
-  private updateHint(race: Race, scopeOn: boolean): void {
+  /**
+   * The first race's coach: a ghost hand shows the one gesture for each moment (hold to start, release on the
+   * first descent, tap on a target, a calm heart before the range); a small pictogram shows push or glide all
+   * race. Each step shows until the player has done it.
+   */
+  private updateCoach(race: Race, view: RaceView, scopeOn: boolean, dt: number): void {
     const me = player(race)
-    let kind: 'tap' | 'hold' | null = null
-    let caption = ''
-    if (scopeOn && me.stage === 1 && me.range!.bout.shots.length < 2) {
-      kind = 'hold'
-      caption = t('hint.shoot')
-    } else if (isLap(me.stage) && race.clock >= 0 && me.stage === 0) {
-      const section = sectionAt(me.s)
-      if (this.perfects < 3 && race.clock < 14) {
-        kind = 'tap'
-        caption = t('hint.tap')
-      } else if (!this.tucked && (section.kind === 'descent' || (section.kind === 'flat' && me.s > 100 && me.s < 115))) {
-        kind = 'hold'
-        caption = t('hint.hold')
-      }
+    const c = race.control
+    let step = ''
+    if (this.tutorial) {
+      const lap = isLap(me.stage) && race.clock >= 0
+      const descent = lap && gradeAt(me.s) < -0.025
+      if (descent && !c.down) this.releasedOnDescent += dt
+      if (c.waiting) step = 'hold'
+      else if (descent && !this.coached.has('release')) step = this.releasedOnDescent > 0.8 ? '' : 'release'
+      else if (lap && race.clock < 1.5 && !this.coached.has('hold')) step = 'hold'
+      else if (scopeOn && me.stage === 1 && me.range!.bout.shots.length < 2) step = 'shoot'
+      else if (lap && me.stage === 0 && me.s > LAP_LENGTH - 70 && m(me) > HEART.calm && !this.coached.has('calm')) step = 'calm'
+      if (step !== 'release' && this.coachStep === 'release' && this.releasedOnDescent > 0.8) this.coached.add('release')
+      if (this.coachStep && step !== this.coachStep && this.coachStep !== 'release') this.coached.add(this.coachStep)
     }
-    this.hint.hidden = kind === null
-    if (kind) {
-      this.hint.dataset.kind = kind
-      const cap = this.hint.querySelector('.caption')!
-      if (cap.textContent !== caption) cap.textContent = caption
+    if (step !== this.coachStep) {
+      this.coachStep = step
+      this.coach.dataset.step = step
+      const caption = step === 'hold' ? t('hint.hold') : step === 'release' ? t('hint.release') : step === 'shoot' ? t('hint.shoot') : step === 'calm' ? t('hint.calm') : ''
+      this.coach.querySelector('.cap')!.textContent = caption
+    }
+    this.coach.hidden = step === ''
+    if (step === 'shoot') {
+      const sv = view.scopeView(race)
+      if (sv) this.coach.style.transform = `translate(${sv.aim.x.toFixed(1)}px, ${sv.aim.y.toFixed(1)}px)`
+    } else if (step === 'calm') {
+      const box = this.heart.getBoundingClientRect()
+      this.coach.style.transform = `translate(${(box.left + box.width / 2).toFixed(1)}px, ${box.top.toFixed(1)}px)`
+    } else if (step) {
+      const a = view.playerAnchor()
+      this.coach.style.transform = `translate(${a.feet.x.toFixed(1)}px, ${(view.portrait ? innerHeight * 0.62 : innerHeight * 0.66).toFixed(1)}px)`
+    }
+    // The control pictogram: first race, while skiing.
+    const skiing = (isLap(me.stage) || isPenalty(me.stage)) && race.clock >= 0 && !c.waiting
+    this.ctl.hidden = !(this.tutorial && skiing)
+    if (!this.ctl.hidden) {
+      const state = c.down ? 'push' : 'glide'
+      if (this.ctl.dataset.state !== state) {
+        this.ctl.dataset.state = state
+        this.ctl.querySelector('b')!.textContent = t(c.down ? 'ctl.push' : 'ctl.glide')
+      }
     }
   }
 }
+
+const m = (r: { motion: { hr: number } }): number => r.motion.hr
 
 export function formatTime(s: number): string {
   const m = Math.floor(s / 60)
