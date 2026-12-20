@@ -7,14 +7,18 @@ import {
   Float32BufferAttribute,
   Group,
   IcosahedronGeometry,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshLambertMaterial,
   PlaneGeometry,
   Quaternion,
   Vector3,
   type Material,
+  type Texture,
 } from 'three'
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { seeded } from '../logic/rng.ts'
@@ -70,152 +74,91 @@ function paint(geo: BufferGeometry, colour: (x: number, y: number, z: number) =>
   return geo
 }
 
-/**
- * A spruce: drooping tiers with ragged edges, each a smooth-shaded top surface (centre, a mid ring, a drooping
- * outer ring) and a dark underside, narrowing to a spire. The shader lays clumps of snow on the upward faces.
- */
-function spruce(tiers: number, segs: number, underside: boolean, seed: number): BufferGeometry {
-  const rng = seeded(seed)
-  const parts: BufferGeometry[] = []
-  const height = 11
-  const needle = (k: number): [number, number, number] => [0.04 + k * 0.02, 0.12 + k * 0.04, 0.09 + k * 0.025]
-  for (let t = 0; t < tiers; t++) {
-    const f = t / (tiers - 1)
-    const y = 0.6 + f * (height - 1.6)
-    const radius = 1.85 * Math.pow(1 - f, 1.0) + 0.22
-    const droop = 0.55 + radius * 0.45
-    const top = y + droop * 0.8
-    const pos: number[] = [0, top, 0]
-    const off = rng() * Math.PI
-    const outer: number[] = []
-    for (let i = 0; i < segs; i++) {
-      const a = off + (i / segs) * Math.PI * 2
-      const r = radius * (i % 2 ? 0.74 : 1) * (0.85 + rng() * 0.3)
-      // Mid ring: the branch rises from the trunk before it droops.
-      pos.push(Math.cos(a) * r * 0.5, top - droop * 0.32, Math.sin(a) * r * 0.5)
-      outer.push(Math.cos(a) * r, y - droop * 0.2 + (i % 2 ? 0.16 : -0.06) + rng() * 0.1, Math.sin(a) * r)
-    }
-    pos.push(...outer)
-    const idx: number[] = []
-    for (let i = 0; i < segs; i++) {
-      const m0 = 1 + i
-      const m1 = 1 + ((i + 1) % segs)
-      const o0 = 1 + segs + i
-      const o1 = 1 + segs + ((i + 1) % segs)
-      idx.push(0, m1, m0, m0, m1, o1, m0, o1, o0)
-    }
-    const g = new BufferGeometry()
-    g.setAttribute('position', new Float32BufferAttribute(pos, 3))
-    g.setIndex(idx)
-    g.computeVertexNormals()
-    const shade = 0.6 + rng() * 0.6
-    parts.push(paint(g.toNonIndexed(), () => needle(shade)))
-    if (underside) {
-      const u: number[] = []
-      for (let i = 0; i < segs; i++) {
-        const j = (i + 1) % segs
-        u.push(0, y - droop * 0.05, 0, outer[i * 3], outer[i * 3 + 1], outer[i * 3 + 2], outer[j * 3], outer[j * 3 + 1], outer[j * 3 + 2])
-      }
-      const ug = new BufferGeometry()
-      ug.setAttribute('position', new Float32BufferAttribute(u, 3))
-      ug.computeVertexNormals()
-      parts.push(paint(ug, () => [0.05, 0.11, 0.09]))
-    }
-  }
-  // The spire.
-  const spire = new BufferGeometry()
-  spire.setAttribute('position', new Float32BufferAttribute([0, height + 0.9, 0, 0.18, height - 0.4, 0, -0.09, height - 0.4, 0.16, 0, height + 0.9, 0, -0.09, height - 0.4, 0.16, -0.09, height - 0.4, -0.16, 0, height + 0.9, 0, -0.09, height - 0.4, -0.16, 0.18, height - 0.4, 0], 3))
-  spire.computeVertexNormals()
-  parts.push(paint(spire, () => needle(0.8)))
-  if (underside) {
-    const trunk = new CylinderGeometry(0.1, 0.17, 1.4, 5, 1, true).translate(0, 0.6, 0).toNonIndexed()
-    paint(trunk, () => [0.22, 0.15, 0.11])
-    trunk.deleteAttribute('uv')
-    parts.push(trunk)
-  }
-  return mergeGeometries(parts)
-}
-
 export interface Forest {
   group: Group
-  /** Switches each chunk between the detailed and the cheap tree by its distance from the camera. */
-  update(camera: Vector3): void
-  /** Distance (m) up to which chunks use the detailed tree. */
-  near: number
-  /** Whether the detailed trees cast shadows. */
+  /** Whether the trees cast shadows. */
   setShadows(on: boolean): void
 }
 
-interface Chunk {
-  centre: Vector3
-  hi: InstancedMesh
-  lo: InstancedMesh
+/**
+ * Turns an instanced unit quad (x −0.5…0.5, y 0…1) into upright cards that face the camera, sized by the
+ * instance's x / y scale, with the picture taken from cell `variant` of a cols × rows atlas. In the shadow pass
+ * the "camera" is the sun, so the same card turns to the sun and casts the tree's own silhouette.
+ */
+export function uprightCards(material: Material, cols: number, rows: number): void {
+  const prev = material.onBeforeCompile.bind(material)
+  material.customProgramCacheKey = () => `upright-${cols}x${rows}`
+  material.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float variant;')
+      .replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv = vec2((mod(variant, ${cols.toFixed(1)}) + vMapUv.x) / ${cols.toFixed(1)}, (${(rows - 1).toFixed(1)} - floor(variant / ${cols.toFixed(1)}) + vMapUv.y) / ${rows.toFixed(1)});`)
+      .replace(
+        '#include <project_vertex>',
+        `vec3 bbC = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+vec2 bbS = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+vec3 bbTo = cameraPosition - bbC;
+vec3 bbR = normalize(vec3(bbTo.z, 0.0, -bbTo.x) + vec3(1e-5, 0.0, 0.0));
+vec3 bbW = bbC + bbR * transformed.x * bbS.x + vec3(0.0, transformed.y * bbS.y, 0.0);
+vec4 mvPosition = viewMatrix * vec4(bbW, 1.0);
+gl_Position = projectionMatrix * mvPosition;`,
+      )
+  }
 }
 
-export function forest(quality: 'high' | 'low', groundHeight: (x: number, z: number) => number): Forest {
+/**
+ * The forest along the course: every spruce is a camera-facing card from the spruce atlas (wb-spruces, six trees
+ * in a 3×2 grid), all in one instanced draw, casting its silhouette as a shadow. The picture's own light is kept;
+ * a cool tint sits it in the scene's light and the fog hazes it with distance. (The earlier low-poly 3D spruces
+ * near the track were dropped: next to the photographic cards they read as toys; LOG "Assets".)
+ */
+export function forest(quality: 'high' | 'low', groundHeight: (x: number, z: number) => number, atlas: Texture): Forest {
   const rng = seeded(41)
-  const CHUNK = 42
-  const cells = new Map<string, Matrix4[]>()
+  const trees: Matrix4[] = []
   const m = new Matrix4()
-  const q = new Quaternion()
-  const up = new Vector3(0, 1, 0)
-  const target = quality === 'high' ? 3800 : 2400
-  let placed = 0
-  for (let tries = 0; tries < 60000 && placed < target; tries++) {
+  const target = quality === 'high' ? 6500 : 4500
+  for (let tries = 0; tries < 90000 && trees.length < target; tries++) {
     const x = -235 + rng() * 470
     const z = -265 + rng() * 450
     if (Math.hypot(x, z + 30) > 215) continue
     if (inStadium(x, z)) continue
-    if (Math.abs(x - RANGE_X) < 26 && z > -6 && z < BOARD_Z + 10) continue
+    if (Math.abs(x - RANGE_X) < 30 && z > -6 && z < BOARD_Z + 34) continue
     if (Math.hypot(x - PENALTY.x, z - PENALTY.z) < 14) continue
     // Stands, screen, towers and buildings round the stadium.
     if (x > -18 && x < 50 && z > -32 && z < -6) continue
     if (x > -60 && x < -14 && z > 2 && z < 34) continue
     const d = nearTrack(x, z).d
-    if (d < 7.2) continue
-    // A dense wall along the track, thinning into the distance.
-    const keep = d < 26 ? 1 : d < 70 ? 0.5 : 0.22
+    if (d < 8.2) continue
+    // A dense wall along the track, thinning a little into the distance.
+    const keep = d < 14 ? 0.3 : d < 26 ? 0.6 : d < 70 ? 0.7 : 0.45
     if (rng() > keep) continue
-    const s = 1.0 + rng() * 0.6 + (d > 30 ? 0.3 : 0)
-    q.setFromAxisAngle(up, rng() * Math.PI * 2)
-    m.compose(new Vector3(x, groundHeight(x, z) - 0.25, z), q, new Vector3(s * (0.9 + rng() * 0.2), s * (0.85 + rng() * 0.35), s * (0.9 + rng() * 0.2)))
-    const key = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`
-    let list = cells.get(key)
-    if (!list) cells.set(key, (list = []))
-    list.push(m.clone())
-    placed++
+    const s = 0.95 + rng() * 0.55 + (d > 30 ? 0.2 : 0)
+    // The spruce cards are 0.625 as wide as tall; a tree is ~12 m tall at scale 1.
+    const h = 12.3 * s * (0.85 + rng() * 0.35)
+    trees.push(m.clone().compose(new Vector3(x, groundHeight(x, z) - 0.3, z), new Quaternion(), new Vector3(h * 0.625 * (0.9 + rng() * 0.25), h, 1)))
   }
-  const hiGeo = spruce(quality === 'high' ? 9 : 7, quality === 'high' ? 9 : 8, true, 5)
-  const loGeo = spruce(5, 7, false, 9)
-  const material = snowCovered(new MeshLambertMaterial({ vertexColors: true }), { threshold: 0.66, noise: 0.75, scale: 1.4, clump: 0.7 })
+  const geo = new PlaneGeometry(1, 1).translate(0, 0.5, 0)
+  const variant = new Float32Array(trees.length)
+  for (let i = 0; i < trees.length; i++) variant[i] = Math.floor(rng() * 6)
+  geo.setAttribute('variant', new InstancedBufferAttribute(variant, 1))
+  const material = new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, alphaToCoverage: true, color: '#d3dbe6' })
+  // The shadow pass draws back faces by default; a card turned to the sun shows it its front.
+  material.shadowSide = DoubleSide
+  uprightCards(material, 3, 2)
+  const depth = new MeshDepthMaterial({ map: atlas, alphaTest: 0.5 })
+  uprightCards(depth, 3, 2)
+  const mesh = new InstancedMesh(geo, material, trees.length)
+  trees.forEach((t, i) => mesh.setMatrixAt(i, t))
+  mesh.customDepthMaterial = depth
+  mesh.castShadow = true
+  // Cards turn to the camera: the instances' bounds are not their drawn bounds.
+  mesh.frustumCulled = false
   const group = new Group()
-  const chunks: Chunk[] = []
-  for (const [key, list] of cells) {
-    const [cx, cz] = key.split(',').map(Number)
-    const make = (geo: BufferGeometry, shadow: boolean) => {
-      const mesh = new InstancedMesh(geo, material, list.length)
-      list.forEach((s, i) => mesh.setMatrixAt(i, s))
-      mesh.computeBoundingSphere()
-      mesh.castShadow = shadow
-      mesh.receiveShadow = true
-      group.add(mesh)
-      return mesh
-    }
-    chunks.push({ centre: new Vector3((cx + 0.5) * CHUNK, 0, (cz + 0.5) * CHUNK), hi: make(hiGeo, true), lo: make(loGeo, false) })
-  }
+  group.add(mesh)
   return {
     group,
-    near: quality === 'high' ? 52 : 45,
     setShadows(on: boolean) {
-      for (const c of chunks) c.hi.castShadow = on
-    },
-    update(camera: Vector3) {
-      const near = this.near
-      for (const c of chunks) {
-        const d = Math.hypot(c.centre.x - camera.x, c.centre.z - camera.z)
-        c.hi.visible = d < near
-        c.lo.visible = d >= near
-      }
+      mesh.castShadow = on
     },
   }
 }

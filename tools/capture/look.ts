@@ -17,13 +17,16 @@ for (const shot of shots.length ? shots : ['ski:236']) {
   await page.goto(`${base}?manual&test&seed=3&lang=${process.env.LANG_CODE ?? 'cs'}&q=${q}`)
   await page.waitForFunction(() => 'captureFrame' in window, undefined, { timeout: 60000 })
   let now = 1000
-  const step = async (n: number) => {
+  // Only the last few frames of a run are drawn (software GL is slow); the scene still updates every step.
+  const step = async (n: number, drawn = 0) => {
     for (let i = 0; i < n; i++) {
       now += 1000 / 30
-      await page.evaluate((t) => (window as any).captureFrame(t), now)
+      await page.evaluate(([t, d]) => (window as any).captureFrame(t, d), [now, i >= n - drawn] as const)
     }
   }
   await step(2)
+  // EVAL: a snippet run once the game is up (experiments, e.g. "whitebeat.view.world.forest.near = 0").
+  if (process.env.EVAL) await page.evaluate(`(() => { const whitebeat = window.whitebeat; ${process.env.EVAL} })()`)
   await page.getByTestId('play').click()
   await page.evaluate(() => (window as any).whitebeat.autoplay('hybrid'))
   await step(100)
@@ -34,7 +37,8 @@ for (const shot of shots.length ? shots : ['ski:236']) {
       if (await page.evaluate(`(() => { const r = window.whitebeat.race().racers[0]; return ${want} })()`)) break
       await page.evaluate(() => (window as any).whitebeat.fastForward(0.05))
     }
-    await step(name.startsWith('setup') ? 40 : 40)
+    await page.evaluate(() => (window as any).whitebeat.assetsReady())
+    await step(name.startsWith('setup') ? 18 : 40, 3)
   } else {
     const s = Number(where)
     await page.evaluate((s) => {
@@ -48,7 +52,8 @@ for (const shot of shots.length ? shots : ['ski:236']) {
         r.bouts = [[true, true, true, false, true]]
       })
     }, s)
-    await step(45)
+    await page.evaluate(() => (window as any).whitebeat.assetsReady())
+    await step(45, 3)
   }
   await page.screenshot({ path: `${out}/${name}.jpg`, type: 'jpeg', quality: 92 })
   console.log(name, await page.evaluate(() => JSON.stringify((window as any).whitebeat.info())))

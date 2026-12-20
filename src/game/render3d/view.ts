@@ -15,6 +15,7 @@ import { PENALTY_METRES, RANGE } from '../logic/config.ts'
 import { FINISHED, isLap, isPenalty, isRange, player, type Race, type RaceEvent, type Racer } from '../logic/race.ts'
 import { sightOffset } from '../logic/shooting.ts'
 import { gradeAt, LAP_LENGTH } from '../logic/track.ts'
+import type { SceneTextures } from './assets.ts'
 import { AthleteKit, LOOKS, type Pose, type Rig } from './athlete.ts'
 import { BREATH, snowfall, Spray, WHITE } from './effects.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, penaltyPoint, trackPoint, VERT, type Pose2 } from './layout.ts'
@@ -80,7 +81,7 @@ export class RaceView {
   /** Title screen: the camera orbits the start grid. */
   title = false
 
-  constructor(canvas: HTMLCanvasElement, gltf: GLTF, racers: number, quality: Quality) {
+  constructor(canvas: HTMLCanvasElement, gltf: GLTF, racers: number, quality: Quality, textures: SceneTextures) {
     this.quality = quality
     // High: MSAA happens in the post chain's scene target; low: the canvas's own antialiasing, no post.
     this.renderer = new WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance' })
@@ -91,7 +92,7 @@ export class RaceView {
     this.renderer.shadowMap.type = PCFShadowMap
     this.renderer.info.autoReset = false
     this.post = quality === 'high' ? new Post() : null
-    this.world = buildWorld(quality)
+    this.world = buildWorld(quality, textures)
     this.kit = new AthleteKit(gltf, racers)
     const { group, flags } = rangeWindFlags()
     this.windFlags = flags
@@ -270,7 +271,6 @@ export class RaceView {
     focus.set(Math.round(focus.x / texel) * texel, Math.round(focus.y / texel) * texel, Math.round(focus.z / texel) * texel)
     this.world.sun.position.copy(focus).addScaledVector(SUN_DIR, 80)
     this.world.sun.target.position.copy(focus)
-    this.world.forest.update(this.camera.position)
     for (const o of this.world.followCamera) o.position.copy(this.camera.position)
     this.snow.uniforms.time.value = this.time
     this.snow.uniforms.centre.value.copy(this.camera.position)
@@ -553,7 +553,6 @@ export class RaceView {
       sun.shadow.map = null
     }
     sun.shadow.radius = this.level >= 2 ? 2.5 : 1.2
-    this.world.forest.near = this.level >= 2 ? 52 : this.level === 1 ? 44 : 34
     this.world.forest.setShadows(this.level >= 2)
     if (this.crowdTotal < 0) this.crowdTotal = this.world.crowd.count
     this.world.crowd.count = Math.round(this.crowdTotal * (this.level >= 2 ? 1 : this.level === 1 ? 0.7 : 0.45))

@@ -16,14 +16,14 @@ import {
   MeshLambertMaterial,
   PlaneGeometry,
   Quaternion,
-  RepeatWrapping,
-  IcosahedronGeometry,
   SRGBColorSpace,
   Vector3,
   type Material,
+  type Texture,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { seeded } from '../logic/rng.ts'
+import type { SceneTextures } from './assets.ts'
 
 /**
  * The stadium: grandstands full of instanced spectators (they bob and wave in the vertex shader), a big screen,
@@ -106,58 +106,42 @@ function standGeometry(spec: StandSpec, seats: Matrix4[], density: number, rng: 
   return parts.map((p) => p.applyMatrix4(place))
 }
 
-/** A spectator: legs-and-coat body, head, knitted hat; `part` tells the shader which colour goes where. */
-function personGeometry(): BufferGeometry {
-  const tag = (g: BufferGeometry, part: number) => {
-    const out = g.index ? g.toNonIndexed() : g
-    out.deleteAttribute('uv')
-    out.setAttribute('part', new BufferAttribute(new Float32Array(out.attributes.position.count).fill(part), 1))
-    return out
-  }
-  const legs = tag(new CylinderGeometry(0.13, 0.11, 0.7, 5, 1, true).translate(0, 0.35, 0), 2)
-  const body = tag(new CylinderGeometry(0.16, 0.2, 0.68, 6, 1, true).translate(0, 1.02, 0), 0)
-  const head = tag(new IcosahedronGeometry(0.115, 0).translate(0, 1.48, 0), 1)
-  const hat = tag(new CylinderGeometry(0.1, 0.122, 0.12, 6, 1, false).translate(0, 1.58, 0), 3)
-  const arm = tag(new CylinderGeometry(0.05, 0.05, 0.55, 3, 1, true).translate(0, 0.25, 0).rotateZ(2.7).translate(-0.17, 1.24, 0.02), 0)
-  const arm2 = tag(new CylinderGeometry(0.05, 0.05, 0.55, 3, 1, true).translate(0, 0.25, 0).rotateZ(-2.7).translate(0.17, 1.24, 0.02), 0)
-  return mergeGeometries([legs, body, head, hat, arm, arm2])
-}
-
-const JACKETS = ['#d62828', '#1d4fd8', '#f7c600', '#ffffff', '#111827', '#e85d04', '#16a34a', '#c1121f', '#0ea5e9', '#7c3aed', '#f1f5f9', '#ef4444']
-
-function crowd(seats: Matrix4[], time: { value: number }): InstancedMesh {
-  const material = new MeshLambertMaterial({ vertexColors: false })
+/**
+ * The crowd: camera-facing cards from the spectator atlas (wb-crowd-sheet, sixteen cheering fans in a 4×4 grid),
+ * one instanced draw. Each card picks its fan from its instance number and bobs on its own beat.
+ */
+function crowd(seats: Matrix4[], time: { value: number }, atlas: Texture): InstancedMesh {
+  const geo = new PlaneGeometry(1, 1).translate(0, 0.5, 0)
+  const material = new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, alphaToCoverage: true, color: '#d9dee8' })
   material.onBeforeCompile = (shader) => {
     shader.uniforms.time = time
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float time;\nattribute float part;\nvarying vec3 vPerson;')
+      .replace('#include <common>', '#include <common>\nuniform float time;')
       .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-float id = float(gl_InstanceID);
-float hsh = fract(sin(id * 12.9898) * 43758.5453);
-float cheer = step(0.55, hsh);
-// Arms up and down for the cheering ones, everyone bobs a little.
-if (part < 0.5 && transformed.y > 1.2) transformed.y += cheer * (0.12 + 0.1 * sin(time * 7.0 + id)) ;
-transformed.y += max(0.0, sin(time * (4.0 + hsh * 3.0) + id * 1.7)) * 0.06 * (0.4 + cheer);
-vec3 skin = mix(vec3(0.93, 0.72, 0.58), vec3(0.55, 0.36, 0.25), step(0.82, fract(hsh * 7.3)));
-vec3 hat = mix(vec3(0.95), vec3(0.85, 0.08, 0.1), step(0.5, fract(hsh * 3.1)));
-hat = mix(hat, vec3(0.1, 0.2, 0.6), step(0.75, fract(hsh * 5.7)));
-vec3 jacket = instanceColor;
-vec3 trousers = mix(vec3(0.08, 0.09, 0.12), jacket * 0.5, step(0.7, fract(hsh * 11.0)));
-vPerson = part < 0.5 ? jacket : part < 1.5 ? skin : part < 2.5 ? trousers : hat;`,
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+float fanId = float(gl_InstanceID);
+float fanHash = fract(sin(fanId * 12.9898) * 43758.5453);
+float fan = floor(fract(fanHash * 7.31) * 16.0);
+vMapUv = vec2((mod(fan, 4.0) + vMapUv.x) / 4.0, (3.0 - floor(fan / 4.0) + vMapUv.y) / 4.0);`,
       )
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPerson;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = vPerson;')
+      .replace(
+        '#include <project_vertex>',
+        `vec3 fanC = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+float fanS = length(instanceMatrix[1].xyz);
+fanC.y += max(0.0, sin(time * (4.0 + fanHash * 3.0) + fanId * 1.7)) * 0.07 * (0.4 + step(0.55, fanHash));
+vec3 fanTo = cameraPosition - fanC;
+vec3 fanR = normalize(vec3(fanTo.z, 0.0, -fanTo.x) + vec3(1e-5, 0.0, 0.0));
+vec3 fanW = fanC + (fanR * transformed.x * 1.2 + vec3(0.0, transformed.y * 1.8, 0.0)) * fanS;
+vec4 mvPosition = viewMatrix * vec4(fanW, 1.0);
+gl_Position = projectionMatrix * mvPosition;`,
+      )
   }
-  const mesh = new InstancedMesh(personGeometry(), material, seats.length)
-  const rng = seeded(8)
-  seats.forEach((m, i) => {
-    mesh.setMatrixAt(i, m)
-    mesh.setColorAt(i, new Color(JACKETS[Math.floor(rng() * JACKETS.length)]))
-  })
+  const mesh = new InstancedMesh(geo, material, seats.length)
+  seats.forEach((m, i) => mesh.setMatrixAt(i, m))
   mesh.computeBoundingSphere()
+  // The cards turn to the camera, so the instances' own bounds are only roughly right.
+  mesh.frustumCulled = false
   return mesh
 }
 
@@ -279,50 +263,82 @@ function nationalFlags(time: { value: number }): Group {
   return group
 }
 
-/** Blue sponsor boards with invented marks. */
-function boardTexture(): CanvasTexture {
-  const words = ['WHITEBEAT', 'SNOW VALLEY', 'FROSTLINE', 'POLAR TV', 'NORDIC CUP', 'ALPENGLOW']
-  const t = canvas(2048, 128, (g) => {
-    const w = 2048 / words.length
-    words.forEach((word, i) => {
-      const grad = g.createLinearGradient(0, 0, 0, 128)
-      grad.addColorStop(0, i % 2 ? '#1b4fd1' : '#0f3aa6')
-      grad.addColorStop(1, i % 2 ? '#1543b4' : '#0a2c86')
-      g.fillStyle = grad
-      g.fillRect(i * w, 0, w, 128)
-      g.fillStyle = '#ffffff'
-      g.font = 'italic 900 64px "Barlow Condensed", system-ui, sans-serif'
-      g.textAlign = 'center'
-      g.textBaseline = 'middle'
-      g.fillText(word, i * w + w / 2, 68)
-      g.fillStyle = 'rgba(80,200,255,0.9)'
-      g.fillRect(i * w + 20, 110, w - 40, 5)
-    })
-  })
-  t.wrapS = RepeatWrapping
-  return t
+/**
+ * Sponsor boards from the banner atlas (wb-banners: six invented marks, one per row). Each run is cut into panels
+ * of one banner each; a free-standing board gets a face on both sides, each reading the right way round.
+ */
+interface BoardRun {
+  /** Start and end of the board along the ground. */
+  a: Vector3
+  b: Vector3
+  /** Height of the board's bottom and its face height. */
+  y: number
+  h: number
+  /** Which side(s) face out: +1 the left of a → b seen from above (normal = up × dir), -1 the other, 0 both. */
+  side: number
 }
 
-function boards(): Group {
-  const group = new Group()
-  const material = new MeshBasicMaterial({ map: boardTexture() })
-  // Along both sides of the straight and up the approach.
-  const runs: [number, number, number, number][] = [
-    [-30, -6, -4.3, 0],
-    [6, 42, -4.3, 0],
-    [-40, -20, 4.2, 0],
-    [20, 40, 4.2, 0],
-  ]
-  for (const [x0, x1, z] of runs) {
-    const len = x1 - x0
-    // A thin board, readable from both sides (a plane seen from behind would mirror the words).
-    const geo = new BoxGeometry(len, 0.85, 0.05)
-    const uv = geo.attributes.uv as BufferAttribute
-    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (len / 30))
-    const b = new Mesh(geo, material)
-    b.position.set((x0 + x1) / 2, 0.5, z)
-    group.add(b)
+function bannerBoards(runs: BoardRun[], atlas: Texture): Mesh {
+  const pos: number[] = []
+  const uv: number[] = []
+  const idx: number[] = []
+  let next = 0
+  const quad = (bl: Vector3, right: Vector3, up: Vector3, row: number) => {
+    const i = pos.length / 3
+    const br = bl.clone().add(right)
+    pos.push(...bl.toArray(), ...br.toArray(), ...br.clone().add(up).toArray(), ...bl.clone().add(up).toArray())
+    const v0 = 1 - (row + 1) / 6 + 0.004
+    const v1 = 1 - row / 6 - 0.004
+    uv.push(0, v0, 1, v0, 1, v1, 0, v1)
+    idx.push(i, i + 1, i + 2, i, i + 2, i + 3)
   }
+  for (const run of runs) {
+    const dir = run.b.clone().sub(run.a)
+    const len = dir.length()
+    dir.normalize()
+    const n = new Vector3().crossVectors(UP, dir)
+    const panels = Math.max(1, Math.round(len / (run.h * 8)))
+    const w = len / panels
+    const up = new Vector3(0, run.h, 0)
+    for (let k = 0; k < panels; k++) {
+      const row = next++ % 6
+      const start = run.a.clone().addScaledVector(dir, k * w).setY(run.y)
+      // Seen from +n, "right" is dir × up… i.e. -dir; from -n it is +dir.
+      if (run.side >= 0) quad(start.clone().addScaledVector(dir, w).addScaledVector(n, 0.03), dir.clone().multiplyScalar(-w), up, row)
+      if (run.side <= 0) quad(start.clone().addScaledVector(n, -0.03), dir.clone().multiplyScalar(w), up, row)
+    }
+  }
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  geo.setIndex(idx)
+  geo.computeBoundingSphere()
+  return new Mesh(geo, new MeshBasicMaterial({ map: atlas, color: '#e8ecf2' }))
+}
+
+function boards(atlas: Texture): Group {
+  const group = new Group()
+  // Along both sides of the straight and up the approach: a dark frame with a banner face on each side.
+  const runs: [number, number, number][] = [
+    [-30, -6, -4.3],
+    [6, 42, -4.3],
+    [-40, -20, 4.2],
+    [20, 40, 4.2],
+  ]
+  const faces: BoardRun[] = []
+  const frames: BufferGeometry[] = []
+  for (const [x0, x1, z] of runs) {
+    frames.push(new BoxGeometry(x1 - x0, 0.95, 0.05).translate((x0 + x1) / 2, 0.5, z))
+    faces.push({ a: new Vector3(x0, 0, z), b: new Vector3(x1, 0, z), y: 0.1, h: 0.82, side: 0 })
+  }
+  // The stands' front boards.
+  for (const spec of STANDS) {
+    const place = new Matrix4().compose(new Vector3(spec.x, 0, spec.z), new Quaternion().setFromAxisAngle(UP, spec.yaw), new Vector3(1, 1, 1))
+    const a = new Vector3(spec.len / 2, 0, 0.95 * 0.6 + 0.06).applyMatrix4(place)
+    const b = new Vector3(-spec.len / 2, 0, 0.95 * 0.6 + 0.06).applyMatrix4(place)
+    faces.push({ a, b, y: 0.06, h: 0.88, side: 1 })
+  }
+  group.add(new Mesh(mergeGeometries(frames), new MeshLambertMaterial({ color: '#16203a' })), bannerBoards(faces, atlas))
   return group
 }
 
@@ -502,7 +518,7 @@ function cabins(): Group {
 /** Start/finish gantry over the straight at x = 0, with a clock. */
 function gantry(): Group {
   const group = new Group()
-  const blue = new MeshLambertMaterial({ color: '#123a9c' })
+  const blue = new MeshLambertMaterial({ color: '#172a5e' })
   for (const z of [-4.6, 4.6]) {
     const p = new Mesh(new BoxGeometry(0.6, 5.2, 0.6), blue)
     p.position.set(0, 2.6, z)
@@ -533,7 +549,7 @@ export interface Stadium {
   crowd: InstancedMesh
 }
 
-export function stadium(time: { value: number }, quality: 'high' | 'low'): Stadium {
+export function stadium(time: { value: number }, quality: 'high' | 'low', textures: SceneTextures): Stadium {
   const group = new Group()
   const rng = seeded(5)
   const seats: Matrix4[] = []
@@ -552,7 +568,7 @@ export function stadium(time: { value: number }, quality: 'high' | 'low'): Stadi
     const j = Math.floor(rng() * (i + 1))
     ;[seats[i], seats[j]] = [seats[j], seats[i]]
   }
-  const people = crowd(seats, time)
-  group.add(stands, people, nationalFlags(time), boards(), bigScreen(-27, 30, -2.25), lightTowers(), cabins(), gantry())
+  const people = crowd(seats, time, textures.crowd)
+  group.add(stands, people, nationalFlags(time), boards(textures.banners), bigScreen(-27, 30, -2.25), lightTowers(), cabins(), gantry())
   return { group, crowd: people }
 }

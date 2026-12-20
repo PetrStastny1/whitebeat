@@ -10,7 +10,6 @@ import {
   Float32BufferAttribute,
   Fog,
   Group,
-  HemisphereLight,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -18,21 +17,20 @@ import {
   MeshLambertMaterial,
   Object3D,
   PlaneGeometry,
-  RepeatWrapping,
   Scene,
   SRGBColorSpace,
   Vector3,
   type Material,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { seeded } from '../logic/rng.ts'
 import { LAP_LENGTH } from '../logic/track.ts'
 import { courseFlags, forest, rocks, type Forest } from './forest.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, nearTrack, PENALTY, penaltyPoint, RANGE_X, trackPoint } from './layout.ts'
-import { GLSL_NOISE } from './noise.ts'
-import { mountains, sky } from './scenery.ts'
+import type { SceneTextures } from './assets.ts'
+import { sky, treelines } from './scenery.ts'
+import { TRACK_HALF, TRACK_REPEAT, trackSnow, valleySnow } from './snow.ts'
 import { stadium } from './stadium.ts'
-import { HAZE, HEMI_GROUND, HEMI_INTENSITY, HEMI_SKY, SUN_COLOUR, SUN_DIR, SUN_INTENSITY, type Quality } from './style.ts'
+import { FOG, HAZE, skyProbe, SUN_COLOUR, SUN_DIR, SUN_INTENSITY, type Quality } from './style.ts'
 
 /**
  * The static valley: sky and mountains, snow terrain with rocky banks, the groomed course (skating lane with
@@ -62,14 +60,14 @@ export interface Boards {
 
 export const SLOTS = 6
 
-export function buildWorld(quality: Quality): World {
+export function buildWorld(quality: Quality, textures: SceneTextures): World {
   const scene = new Scene()
   const time = { value: 0 }
   const wind = { value: 0 }
-  scene.fog = new Fog(HAZE, 90, 620)
+  scene.fog = new Fog(HAZE, FOG.near, FOG.far)
   scene.background = HAZE.clone()
 
-  scene.add(new HemisphereLight(HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY))
+  scene.add(skyProbe())
   const sun = new DirectionalLight(SUN_COLOUR, SUN_INTENSITY)
   sun.position.copy(SUN_DIR).multiplyScalar(80)
   sun.castShadow = true
@@ -88,13 +86,13 @@ export function buildWorld(quality: Quality): World {
   cam.far = 200
   scene.add(sun, sun.target)
 
-  const skyDome = sky()
-  scene.add(skyDome, mountains(quality))
+  const skyDome = sky(textures.mountains)
+  scene.add(skyDome, treelines(textures.treeline, groundHeight))
   scene.add(terrain(quality))
   scene.add(trackRibbon(), penaltyTrack())
-  const trees = forest(quality, groundHeight)
+  const trees = forest(quality, groundHeight, textures.spruces)
   scene.add(trees.group, rocks(groundHeight), courseFlags(time))
-  const arena = stadium(time, quality)
+  const arena = stadium(time, quality, textures)
   scene.add(arena.group)
   const boards = range(scene)
   return { scene, sun, time, wind, boards, forest: trees, crowd: arena.crowd, followCamera: [skyDome] }
@@ -106,7 +104,7 @@ export function groundHeight(x: number, z: number): number {
   const hills = 3 + Math.sin(x * 0.03) * 4 + Math.cos(z * 0.025 + 1) * 5 + Math.sin((x + z) * 0.07) * 1.4
   const away = smooth(5.2, 24, near.d)
   const berm = Math.exp(-((near.d - 5.4) ** 2) / 0.5) * 0.32
-  const h = near.y + berm + (hills - near.y) * away * 0.6 + Math.max(0, near.d - 30) * 0.12 * away
+  const h = near.y + berm + (hills - near.y) * away * 0.6 + Math.max(0, near.d - 30) * 0.05 * away
   const ox = Math.max(-46 - x, 0, x - 42)
   const oz = Math.max(-26 - z, 0, z - (BOARD_Z + 6))
   const flat = (1 - smooth(0, 14, Math.hypot(ox, oz))) * smooth(4.5, 9, near.d)
@@ -116,51 +114,6 @@ export function groundHeight(x: number, z: number): number {
 function smooth(a: number, b: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
-}
-
-/**
- * Snow: Lambert white with a wind-rippled surface (normal from noise), cold blue shade from the sky light and a
- * sparkle that glints towards the sun from the viewing angle.
- */
-function snowMaterial(quality: Quality): MeshLambertMaterial {
-  const material = new MeshLambertMaterial({ color: '#ffffff', vertexColors: true })
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.sunDir = { value: SUN_DIR }
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSnowWorld;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvSnowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 sunDir;\nvarying vec3 vSnowWorld;\n${GLSL_NOISE}`)
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-{
-  vec2 sp = vSnowWorld.xz;
-  float camD = length(cameraPosition - vSnowWorld);
-  float fade = 1.0 - smoothstep(25.0, 90.0, camD);
-  ${
-    quality === 'high'
-      ? `float h0 = nFbm(sp * 0.45) + nNoise(sp * 3.1) * 0.12;
-  float hx = nFbm((sp + vec2(0.12, 0.0)) * 0.45) + nNoise((sp + vec2(0.12, 0.0)) * 3.1) * 0.12;
-  float hz = nFbm((sp + vec2(0.0, 0.12)) * 0.45) + nNoise((sp + vec2(0.0, 0.12)) * 3.1) * 0.12;`
-      : `float h0 = nNoise(sp * 0.6); float hx = nNoise((sp + vec2(0.12, 0.0)) * 0.6); float hz = nNoise((sp + vec2(0.0, 0.12)) * 0.6);`
-  }
-  vec3 g = vec3(h0 - hx, 0.0, h0 - hz) * 2.6 * fade;
-  normal = normalize(normal + (viewMatrix * vec4(g, 0.0)).xyz);
-}`,
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `vec3 viewDir = normalize(cameraPosition - vSnowWorld);
-vec2 cell = floor(vSnowWorld.xz * 40.0);
-float glint = step(0.994, nHash(cell + floor(dot(viewDir, vec3(13.0, 5.0, 9.0)))));
-float facing = pow(max(dot(reflect(-sunDir, vec3(0.0, 1.0, 0.0)), viewDir), 0.0), 3.0);
-float nearGlint = 1.0 - smoothstep(4.0, 30.0, length(cameraPosition - vSnowWorld));
-outgoingLight += vec3(1.6, 1.55, 1.45) * glint * (0.3 + facing) * nearGlint;
-#include <opaque_fragment>`,
-      )
-  }
-  return material
 }
 
 function terrain(quality: Quality): Mesh {
@@ -183,73 +136,9 @@ function terrain(quality: Quality): Mesh {
   }
   geo.setAttribute('color', new Float32BufferAttribute(colours, 3))
   geo.computeVertexNormals()
-  const mesh = new Mesh(geo, snowMaterial(quality))
+  const mesh = new Mesh(geo, valleySnow(quality))
   mesh.receiveShadow = true
   return mesh
-}
-
-/** Track half width: a skating lane in the middle, a pair of classic grooves near each edge. */
-export const TRACK_HALF = 4.4
-const TRACK_REPEAT = 1.2
-
-/** The groomed surface: fine corduroy across, faint skate marks, classic groove pairs near both edges, soft edges. */
-function grooveTexture(): CanvasTexture {
-  const W = 512
-  const H = 256
-  const c = document.createElement('canvas')
-  c.width = W
-  c.height = H
-  const g = c.getContext('2d')!
-  g.fillStyle = '#f6f8fc'
-  g.fillRect(0, 0, W, H)
-  const rng = seeded(3)
-  // Corduroy ridges across the track (repeat-safe: an integer number of ridges per tile).
-  for (let y = 0; y < H; y += 8) {
-    g.fillStyle = `rgba(118,136,182,${0.3 + rng() * 0.08})`
-    g.fillRect(0, y, W, 2.5)
-    g.fillStyle = 'rgba(140,156,196,0.14)'
-    g.fillRect(0, y + 2.5, W, 1.5)
-    g.fillStyle = 'rgba(255,255,255,0.85)'
-    g.fillRect(0, y + 4.5, W, 2)
-  }
-  // Skate marks: faint diagonal strokes in the middle lane.
-  g.lineWidth = 2
-  for (let k = 0; k < 26; k++) {
-    const x = W * (0.28 + rng() * 0.44)
-    const y = rng() * H
-    const dir = rng() < 0.5 ? -1 : 1
-    g.strokeStyle = `rgba(150,168,205,${0.12 + rng() * 0.12})`
-    g.beginPath()
-    g.moveTo(x, y)
-    g.lineTo(x + dir * 30, y + 120)
-    g.stroke()
-  }
-  // Classic groove pairs near each edge (17 cm gauge).
-  const perM = W / (TRACK_HALF * 2)
-  for (const centre of [-3.45, 3.45]) {
-    for (const side of [-1, 1]) {
-      const x = W / 2 + (centre + side * 0.11) * perM
-      g.fillStyle = 'rgba(96,116,165,0.55)'
-      g.fillRect(x - 3, 0, 6, H)
-      g.fillStyle = 'rgba(60,78,130,0.45)'
-      g.fillRect(x - 3, 0, 2, H)
-      g.fillStyle = 'rgba(255,255,255,1)'
-      g.fillRect(x + 3, 0, 2, H)
-    }
-  }
-  // Soft edges into untouched snow.
-  const edge = g.createLinearGradient(0, 0, W, 0)
-  edge.addColorStop(0, 'rgba(250,252,255,1)')
-  edge.addColorStop(0.035, 'rgba(250,252,255,0)')
-  edge.addColorStop(0.965, 'rgba(250,252,255,0)')
-  edge.addColorStop(1, 'rgba(250,252,255,1)')
-  g.fillStyle = edge
-  g.fillRect(0, 0, W, H)
-  const t = new CanvasTexture(c)
-  t.colorSpace = SRGBColorSpace
-  t.wrapT = RepeatWrapping
-  t.anisotropy = 16
-  return t
 }
 
 function ribbon(points: { x: number; y: number; z: number; yaw: number }[], halfWidth: number, metresPer: number, material: Material): Mesh {
@@ -278,22 +167,17 @@ function ribbon(points: { x: number; y: number; z: number; yaw: number }[], half
   return mesh
 }
 
-const trackMaterial = (() => {
-  let m: MeshLambertMaterial | null = null
-  return () => (m ??= new MeshLambertMaterial({ map: grooveTexture(), color: '#f2f5fb', polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
-})()
-
 function trackRibbon(): Mesh {
   const pts = Array.from({ length: 901 }, (_, i) => trackPoint((i / 900) * LAP_LENGTH, 0))
   // Whole tiles per lap so the texture meets itself at the start line.
   const tiles = Math.round(LAP_LENGTH / TRACK_REPEAT)
-  return ribbon(pts, TRACK_HALF, LAP_LENGTH / tiles, trackMaterial())
+  return ribbon(pts, TRACK_HALF, LAP_LENGTH / tiles, trackSnow())
 }
 
 function penaltyTrack(): Group {
   const group = new Group()
   const pts = Array.from({ length: 81 }, (_, i) => penaltyPoint(i, 80))
-  group.add(ribbon(pts, 1.6, TRACK_REPEAT, trackMaterial()))
+  group.add(ribbon(pts, 1.6, TRACK_REPEAT, trackSnow()))
   // Red-and-white marker poles round the outside of the oval.
   const parts: BufferGeometry[] = []
   for (let k = 0; k < 4; k++) {

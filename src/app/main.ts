@@ -5,6 +5,7 @@ import { FINISHED, isLap, NO_INPUT, newRace, player, result, stepRace, type Inpu
 import { LAP_LENGTH } from '../game/logic/track.ts'
 import { Sound } from '../game/feedback/audio.ts'
 import { loadAthlete } from '../game/render3d/athlete.ts'
+import { loadSceneTextures, upgradeSceneTextures } from '../game/render3d/assets.ts'
 import { RaceView } from '../game/render3d/view.ts'
 import { loadSave, writeSave, type Save } from '../game/storage/save.ts'
 import { pickLocale, setLocale, t } from '../i18n/i18n.ts'
@@ -34,9 +35,11 @@ sound.enabled = save.sound
 
 // The HUD and the stadium's boards, bibs and screen are drawn in the bundled condensed type: load it first.
 await Promise.all([document.fonts.load('italic 800 32px "Barlow Condensed"'), document.fonts.load('600 16px "Barlow Condensed"')]).catch(() => undefined)
-const gltf = await loadAthlete(import.meta.env.BASE_URL)
+const [gltf, textures] = await Promise.all([loadAthlete(import.meta.env.BASE_URL), loadSceneTextures(import.meta.env.BASE_URL)])
 let race: Race = newRace(seedOf())
-const view = new RaceView(canvas, gltf, race.racers.length, 'high')
+const view = new RaceView(canvas, gltf, race.racers.length, 'high', textures)
+// The full-size pictures follow in the background once the scene is up.
+const assetsReady = upgradeSceneTextures(import.meta.env.BASE_URL, textures)
 // Quality: ?q=0…3 (or high/low) pins a level for captures; otherwise start at the level this device settled on
 // (best at first) and step down while a race cannot hold ~55 fps.
 const pinned = ((q) => (q === 'high' ? 3 : q === 'low' ? 0 : q !== null && /^[0-3]$/.test(q) ? Number(q) : null))(params.get('q'))
@@ -230,7 +233,7 @@ function stepOnce(): void {
 }
 
 let lastCount = 99
-function frame(dt: number): void {
+function frame(dt: number, draw = true): void {
   const start = performance.now()
   if (mode === 'race') {
     acc = Math.min(acc + dt, 0.25)
@@ -268,7 +271,7 @@ function frame(dt: number): void {
   const v1 = performance.now()
   if (mode !== 'title') hud.update(race, view, mode === 'paused' ? 0 : dt)
   const v2 = performance.now()
-  view.render()
+  if (draw) view.render()
   const v3 = performance.now()
   cost.viewMs += v1 - v0
   cost.hudMs += v2 - v1
@@ -288,12 +291,12 @@ resize()
 toTitle()
 
 if (params.has('manual')) {
-  // Stepped clock for captures: each call advances by the given milliseconds.
-  ;(window as unknown as { captureFrame: (ms: number) => void }).captureFrame = (ms: number) => {
+  // Stepped clock for captures: each call advances by the given milliseconds; draw = false skips the GPU work.
+  ;(window as unknown as { captureFrame: (ms: number, draw?: boolean) => void }).captureFrame = (ms: number, draw = true) => {
     const now = ms / 1000
     const dt = Math.min(0.1, Math.max(0, now - last / 1000))
     last = ms
-    frame(dt)
+    frame(dt, draw)
   }
   last = 0
 } else {
@@ -314,6 +317,8 @@ if (params.has('test')) {
       race: () => race,
       mode: () => mode,
       info: () => view.info(),
+      /** Resolves once the full-size scene pictures are in. */
+      assetsReady: () => assetsReady,
       frameCost: cost,
       resetCost: () => Object.assign(cost, { ms: 0, frames: 0, logicMs: 0, steps: 0, viewMs: 0, renderMs: 0, hudMs: 0 }),
       autoplay: (ski: SkiStyle | null, shoot: ShootStyle = 'patient') => {
