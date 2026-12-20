@@ -45,6 +45,18 @@
   reference, the track is wider and straighter (no curving corduroy into the stadium), sky a bit hazy above the
   panorama, the scope view is unchanged.
 
+## Navigation and settings (branch `athletes`, 2026-12-20)
+
+- Title menu (Race, How to play = tutorial replay, Settings, language globe), settings gear and back arrow in the
+  same top bar on every screen; round pause button (56 px) in the race; Esc/P pause, auto-pause on tab hide.
+- Pause: Continue, Restart race, Settings, Quit (with confirmation). Results: Next race (career placeholder: a new
+  seed), Race again (same seed), Menu. Settings: sound, music and effects volume (synthesised pad + effects),
+  graphics Auto/Low/Medium/High (Auto = adaptive; the others pin levels 0/2/3), CS/EN, vibration (where the device
+  has it), tutorial hints, reset progress with confirmation; saved in the v1 save (new fields default on load).
+- Navy glass panels, white bold italic, cyan primary buttons, ≥ 52 px targets, visible focus rings. e2e 3/3 (new:
+  pause → settings → back → continue, Esc, quit confirm → title, title gear → settings → back).
+- Screens: `/mnt/user-data/outputs/whitebeat-ui-{desktop,phone}-1..6-*.jpg` (`node tools/capture/ui.ts`).
+
 ## Branch `athletes` (2026-12-20): controls, range view, Mixamo athletes, PBR snow, rocky banks
 
 - Local branch from `assets`; nothing pushed or deployed. Petr's feedback first ("I can't see the targets",

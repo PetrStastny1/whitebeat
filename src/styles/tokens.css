@@ -32,6 +32,15 @@
   --hud-ink: #06142d;
   --hud-shadow: 0 6px 24px rgba(4, 12, 30, 0.35);
   --cyan: #21d4f5;
+  --cyan-light: #7be9fb;
+  --cyan-dark: #0a8fb0;
+  --hud-glass-strong: rgba(8, 20, 46, 0.9);
+  --menu-dim: rgba(3, 9, 22, 0.55);
+  --menu-button: rgba(29, 63, 143, 0.55);
+  --menu-row: rgba(255, 255, 255, 0.06);
+  --menu-off: rgba(255, 255, 255, 0.14);
+  --danger-text: #ff8a8a;
+  --title-shade: linear-gradient(180deg, rgba(8, 20, 46, 0.6) 0%, rgba(8, 20, 46, 0) 38%, rgba(8, 20, 46, 0) 55%, rgba(8, 20, 46, 0.7) 100%);
   --hud-red: #ff3b3b;
   --hud-green: #35e08f;
   --font-hud: 'Barlow Condensed', 'Arial Narrow', system-ui, sans-serif;

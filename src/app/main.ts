@@ -8,10 +8,10 @@ import { loadAthlete } from '../game/render3d/athlete.ts'
 import { loadSceneTextures, upgradeSceneTextures } from '../game/render3d/assets.ts'
 import { RaceView } from '../game/render3d/view.ts'
 import { loadProps } from '../game/render3d/world.ts'
-import { loadSave, writeSave, type Save } from '../game/storage/save.ts'
+import { GRAPHICS_LEVEL, loadSave, resetProgress, writeSave, type Save } from '../game/storage/save.ts'
 import { pickLocale, setLocale, t } from '../i18n/i18n.ts'
 import { Hud } from '../ui/hud.ts'
-import { showPause, showResults, showTitle } from '../ui/screens.ts'
+import { showConfirm, showPause, showResults, showSettings, showTitle } from '../ui/screens.ts'
 
 /**
  * The browser layer: one fixed 60 Hz logic step per frame (catching up after slow frames), input from touch,
@@ -32,7 +32,7 @@ canvas.setAttribute('aria-label', t('aria.stage'))
 const hudRoot = document.getElementById('hud')!
 const screen = document.getElementById('screen')!
 const sound = new Sound()
-sound.enabled = save.sound
+sound.configure(save.sound, save.music, save.effects, save.vibration)
 
 // The HUD and the stadium's boards, bibs and screen are drawn in the bundled condensed type: load it first.
 await Promise.all([document.fonts.load('italic 800 32px "Barlow Condensed"'), document.fonts.load('600 16px "Barlow Condensed"')]).catch(() => undefined)
@@ -44,11 +44,12 @@ const assetsReady = upgradeSceneTextures(import.meta.env.BASE_URL, textures)
 // Quality: ?q=0…3 (or high/low) pins a level for captures; otherwise start at the level this device settled on
 // (best at first) and step down while a race cannot hold ~55 fps.
 const pinned = ((q) => (q === 'high' ? 3 : q === 'low' ? 0 : q !== null && /^[0-3]$/.test(q) ? Number(q) : null))(params.get('q'))
-view.setLevel(pinned ?? save.quality ?? 3)
+// Settings: Auto adapts from the level this device settled on; Low / Medium / High pin a level.
+view.setLevel(pinned ?? (save.graphics === 'auto' ? (save.quality ?? 3) : GRAPHICS_LEVEL[save.graphics]))
 document.documentElement.dataset.quality = String(view.level)
 const adapt = { time: 0, frames: 0 }
 function adaptQuality(dt: number): void {
-  if (pinned !== null || mode !== 'race' || race.clock < 1.5 || view.level === 0) return
+  if (pinned !== null || save.graphics !== 'auto' || mode !== 'race' || race.clock < 1.5 || view.level === 0) return
   adapt.time += dt
   adapt.frames++
   if (adapt.time < 2.5) return
@@ -113,11 +114,16 @@ stage.addEventListener('pointerup', end)
 stage.addEventListener('pointercancel', end)
 const HOLD_KEYS = new Set(['Space', 'ArrowUp', 'KeyW', 'ArrowDown', 'KeyS'])
 addEventListener('keydown', (e) => {
-  if (e.code === 'KeyP' && (mode === 'race' || mode === 'paused')) {
-    togglePause()
+  if (e.code === 'Escape' && escape) {
+    e.preventDefault()
+    escape()
     return
   }
-  if (mode === 'results' && e.code === 'Enter') return startRace()
+  if (e.code === 'KeyP' && (mode === 'race' || mode === 'paused')) {
+    if (mode === 'race') pause()
+    else resume()
+    return
+  }
   if (mode !== 'race') return
   if (HOLD_KEYS.has(e.code)) {
     e.preventDefault()
@@ -144,16 +150,22 @@ function takeInput(): Input {
 
 // ---------- Flow ----------
 /** The first race coaches (and waits on the line for the first hold); ?tutorial forces it, ?notutorial skips it. */
-const tutorialRace = (): boolean => !params.has('notutorial') && (params.has('tutorial') || save.races === 0)
+const tutorialRace = (): boolean => !params.has('notutorial') && save.hints && (params.has('tutorial') || save.races === 0)
+let lastSeed = race.seed
+/** What Esc / the browser's back arrow does on the current screen (null: nothing). */
+let escape: (() => void) | null = null
 
-function startRace(): void {
-  const tutorial = tutorialRace()
-  race = newRace(seedOf(), { waitForHold: tutorial })
+function startRace(options: { seed?: number; tutorial?: boolean } = {}): void {
+  const tutorial = options.tutorial ?? tutorialRace()
+  lastSeed = options.seed ?? seedOf()
+  race = newRace(lastSeed, { waitForHold: tutorial })
   hud.reset()
   hud.tutorial = tutorial
   mode = 'race'
   hudRoot.hidden = false
+  menuOver(false)
   screen.innerHTML = ''
+  escape = pause
   resultsAt = 0
   input.down = false
   input.pressedQueued = input.releasedQueued = false
@@ -163,53 +175,126 @@ function toTitle(): void {
   mode = 'title'
   race = newRace(seedOf())
   hudRoot.hidden = true
+  escape = null
   showTitle(
     screen,
-    { best: save.best, coins: save.coins, sound: save.sound },
+    { best: save.best, coins: save.coins },
     {
       play: () => {
         sound.unlock()
         startRace()
       },
-      language: (l) => {
-        save.locale = l
-        writeSave(save)
-        setLocale(l)
-        hud = new Hud(hudRoot)
-        hud.pauseButton.addEventListener('click', togglePause)
-        toTitle()
+      howTo: () => {
+        sound.unlock()
+        startRace({ tutorial: true })
       },
-      sound: (on) => {
-        save.sound = on
-        sound.enabled = on
-        writeSave(save)
+      settings: () => openSettings(toTitle),
+      language: (l) => {
+        applySettings({ locale: l })
         toTitle()
       },
     },
   )
 }
 
-function togglePause(): void {
-  if (mode === 'race') {
-    mode = 'paused'
-    release()
-    showPause(screen, togglePause, () => toTitle())
-  } else if (mode === 'paused') {
-    mode = 'race'
-    screen.innerHTML = ''
+/** Saves a settings change and applies it at once (sound, quality, language). */
+function applySettings(patch: Partial<Save>): void {
+  Object.assign(save, patch)
+  writeSave(save)
+  sound.configure(save.sound, save.music, save.effects, save.vibration)
+  if ('graphics' in patch && pinned === null) {
+    view.setLevel(save.graphics === 'auto' ? (save.quality ?? 3) : GRAPHICS_LEVEL[save.graphics])
+    document.documentElement.dataset.quality = String(view.level)
+  }
+  if (patch.locale) {
+    setLocale(patch.locale)
+    const tutorial = hud.tutorial
+    hud = new Hud(hudRoot)
+    hud.pauseButton.addEventListener('click', pause)
+    hud.tutorial = tutorial
   }
 }
-hud.pauseButton.addEventListener('click', togglePause)
+
+function openSettings(back: () => void): void {
+  escape = back
+  showSettings(screen, save, {
+    change: (patch) => {
+      applySettings(patch)
+      if (patch.locale) openSettings(back)
+    },
+    reset: () => {
+      escape = () => openSettings(back)
+      showConfirm(screen, t('settings.resetConfirm'), t('settings.resetYes'), {
+        yes: () => {
+          Object.assign(save, resetProgress(save))
+          writeSave(save)
+          openSettings(back)
+        },
+        no: () => openSettings(back),
+      })
+    },
+    back,
+  })
+}
+
+/** While a menu is open over a race (pause, settings, confirm, results) the HUD steps back. */
+function menuOver(on: boolean): void {
+  hudRoot.toggleAttribute('data-menu', on)
+}
+
+function pause(): void {
+  if (mode !== 'race' && mode !== 'paused') return
+  menuOver(true)
+  mode = 'paused'
+  release()
+  escape = resume
+  showPause(screen, {
+    resume,
+    restart: () => startRace({ seed: lastSeed, tutorial: hud.tutorial }),
+    settings: () => openSettings(pause),
+    quit: () => {
+      escape = pause
+      showConfirm(screen, t('pause.quitConfirm'), t('pause.quitYes'), { yes: toTitle, no: pause })
+    },
+  })
+}
+
+function resume(): void {
+  if (mode !== 'paused') return
+  mode = 'race'
+  screen.innerHTML = ''
+  menuOver(false)
+  escape = pause
+}
+hud.pauseButton.addEventListener('click', pause)
+// Leaving the tab pauses the race.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mode === 'race') pause()
+})
+
+let showLastResults: () => void = () => undefined
 
 function finish(): void {
   mode = 'results'
+  menuOver(true)
   const r = result(race)
   const newBest = save.best === null || r.time < save.best
   save.coins += r.coins
   save.races += 1
   if (newBest) save.best = r.time
   writeSave(save)
-  showResults(screen, r, race.racers.length, player(race).bouts, newBest, startRace, toTitle)
+  const bouts = player(race).bouts
+  const racers = race.racers.length
+  showLastResults = () => {
+    escape = toTitle
+    showResults(screen, r, racers, bouts, newBest, {
+      again: () => startRace({ seed: lastSeed }),
+      next: () => startRace(),
+      menu: toTitle,
+      settings: () => openSettings(showLastResults),
+    })
+  }
+  showLastResults()
 }
 
 // ---------- Loop ----------
@@ -225,6 +310,7 @@ function stepOnce(): void {
   for (const e of race.events) {
     if (e.type === 'shot' && e.racer === 0) {
       sound.shot()
+      sound.buzz(e.hit ? 40 : 15)
       if (e.hit) setTimeout(() => sound.hit(), 90)
     } else if (e.type === 'beat') sound.beat()
     else if (e.type === 'push' && e.racer === 0) sound.push()

@@ -956,11 +956,12 @@ button {
   left: 50%;
   top: calc(var(--u) * 2.4 + env(safe-area-inset-top));
   translate: -50% 0;
-  width: max(40px, calc(var(--u) * 5));
-  height: max(40px, calc(var(--u) * 5));
+  width: max(56px, calc(var(--u) * 7));
+  height: max(56px, calc(var(--u) * 7));
   border-radius: 50%;
-  border: 1px solid var(--hud-edge);
+  border: 2px solid var(--hud-edge);
   pointer-events: auto;
+  z-index: 3;
   display: grid;
   place-items: center;
   background: var(--hud-glass);
@@ -1297,42 +1298,244 @@ button {
   inset: 0;
   pointer-events: none;
 }
-.card {
-  pointer-events: auto;
+/* ---------- Menus: navy glass panels in the HUD's broadcast style ---------- */
+.screen-wrap {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  translate: -50% -50%;
-  width: min(92vw, 420px);
+  inset: 0;
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--space-6) + 40px + env(safe-area-inset-top)) var(--space-4) calc(var(--space-4) + env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+.screen-wrap.dim {
+  background: var(--menu-dim);
+}
+.panel {
+  width: min(92vw, 440px);
   padding: var(--space-5);
   border-radius: var(--radius-l);
-  background: var(--ice);
-  border: 1px solid var(--ice-edge);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(10px);
+  background: var(--hud-glass-strong);
+  border: 1px solid var(--hud-edge);
+  box-shadow: var(--hud-shadow);
+  backdrop-filter: blur(12px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  color: var(--white);
+  font-family: var(--font-hud);
   text-align: center;
   animation: pop var(--slow) var(--ease);
 }
-/* Landscape: the results card stands to the right, the celebrating skier to the left of it. */
+.panel h2 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-xl);
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+/* Landscape: the results panel stands to the right, the celebrating skier to the left of it. */
 @media (orientation: landscape) {
-  .card.results {
-    left: 68%;
+  .screen-wrap:has(.results) {
+    place-items: center end;
+    padding-right: 7vw;
   }
 }
-/* Portrait: the card in the lower part, the skier above it. */
+/* Portrait: the results panel in the lower part, the skier above it. */
 @media (orientation: portrait) {
-  .card.results {
-    top: auto;
-    bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
-    translate: -50% 0;
+  .screen-wrap:has(.results) {
+    place-items: end center;
   }
 }
 @keyframes pop {
   from {
-    transform: scale(0.9);
+    transform: scale(0.94);
     opacity: 0;
   }
 }
+
+/* Top bar: back arrow left, gear (and the language) right. Same place on every screen. */
+.nav {
+  position: absolute;
+  top: calc(var(--space-3) + env(safe-area-inset-top));
+  left: calc(var(--space-3) + env(safe-area-inset-left));
+  right: calc(var(--space-3) + env(safe-area-inset-right));
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.nav-right {
+  display: flex;
+  gap: var(--space-2);
+}
+.nav-btn {
+  pointer-events: auto;
+  min-width: 52px;
+  height: 52px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-edge);
+  background: var(--hud-glass);
+  color: var(--white);
+  box-shadow: var(--hud-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-hud);
+  font-style: italic;
+  font-weight: 800;
+  font-size: 18px;
+}
+.nav-btn svg {
+  width: 26px;
+  height: 26px;
+}
+
+/* Buttons: cyan primary, navy secondary, red for leaving and deleting. At least 52 px tall. */
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: stretch;
+  width: min(86vw, 360px);
+  margin: 0 auto;
+}
+.menu .pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+.btn {
+  min-height: 52px;
+  padding: 0 var(--space-4);
+  border-radius: 999px;
+  border: 1px solid var(--hud-edge);
+  background: var(--menu-button);
+  color: var(--white);
+  font-family: var(--font-hud);
+  font-size: var(--text-l);
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  box-shadow: var(--hud-shadow);
+  transition: transform var(--fast), background var(--fast);
+}
+.btn:active {
+  transform: translateY(2px) scale(0.98);
+}
+.btn.primary {
+  min-height: 60px;
+  background: linear-gradient(180deg, var(--cyan-light), var(--cyan));
+  color: var(--hud-ink);
+  border-color: transparent;
+  box-shadow: 0 4px 0 var(--cyan-dark), var(--hud-shadow);
+}
+.btn.danger {
+  background: transparent;
+  border-color: var(--hud-red);
+  color: var(--danger-text);
+}
+.settings .btn.danger {
+  width: 100%;
+  margin-top: var(--space-4);
+  font-size: var(--text-m);
+}
+/* Keyboard focus is always visible. */
+.btn:focus-visible,
+.nav-btn:focus-visible,
+.switch:focus-visible,
+.seg button:focus-visible,
+.pause-button:focus-visible,
+input[type='range']:focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+/* Settings rows. */
+.set-list {
+  display: grid;
+  gap: var(--space-2);
+  text-align: left;
+}
+.set-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  background: var(--menu-row);
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: var(--text-m);
+}
+.set-row.column {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.switch {
+  position: relative;
+  width: 64px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-edge);
+  background: var(--menu-off);
+  flex: none;
+}
+.switch i {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--white);
+  transition: transform var(--fast);
+}
+.switch[aria-checked='true'] {
+  background: var(--cyan);
+}
+.switch[aria-checked='true'] i {
+  transform: translateX(28px);
+}
+.set-row input[type='range'] {
+  width: 55%;
+  height: 36px;
+  accent-color: var(--cyan);
+}
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  margin-top: var(--space-2);
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--menu-off);
+}
+.seg button {
+  min-height: 44px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--white);
+  font-family: var(--font-hud);
+  font-style: italic;
+  font-weight: 800;
+  font-size: var(--text-m);
+}
+.seg button[aria-checked='true'] {
+  background: var(--cyan);
+  color: var(--hud-ink);
+}
+
+/* Title: the logo over the stadium, the menu below. */
 .title {
   position: absolute;
   inset: 0;
@@ -1341,8 +1544,8 @@ button {
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
-  padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
-  background: linear-gradient(180deg, rgba(12, 28, 66, 0.55) 0%, rgba(12, 28, 66, 0) 38%, rgba(12, 28, 66, 0) 62%, rgba(12, 28, 66, 0.55) 100%);
+  padding: calc(var(--space-6) + 48px + env(safe-area-inset-top)) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
+  background: var(--title-shade);
 }
 .logo {
   text-align: center;
@@ -1376,66 +1579,15 @@ button {
   font-size: var(--text-m);
   text-shadow: var(--text-shadow);
 }
-.menu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  align-items: center;
-  width: min(86vw, 360px);
-}
-.big {
-  width: 100%;
-  height: var(--button-h);
-  border: none;
-  border-radius: 999px;
-  font-size: var(--text-l);
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  color: var(--white);
-  background: linear-gradient(180deg, #ef4b5d, var(--race-red));
-  box-shadow: 0 5px 0 var(--race-red-dark), 0 14px 30px rgba(168, 31, 49, 0.4);
-  transition: transform var(--fast);
-}
-.big:active {
-  transform: translateY(3px);
-  box-shadow: 0 2px 0 var(--race-red-dark);
-}
-.big.quiet {
-  background: var(--ice-solid);
-  color: var(--ink);
-  box-shadow: 0 4px 0 rgba(15, 29, 54, 0.2);
-  font-size: var(--text-m);
-  height: 50px;
-}
-.chips {
-  display: flex;
-  gap: var(--space-2);
-  justify-content: center;
-  flex-wrap: wrap;
-}
-.chip {
-  border: none;
-  border-radius: 999px;
-  padding: var(--space-2) var(--space-4);
-  font-weight: 800;
-  font-size: var(--text-s);
-  background: var(--ice);
-  box-shadow: var(--shadow);
-}
-.chip[aria-pressed='true'] {
-  background: var(--navy);
-  color: var(--white);
-}
 .stats {
   color: var(--white);
   font-weight: 700;
   font-size: var(--text-s);
+  text-align: center;
   text-shadow: var(--text-shadow);
 }
 .results h2 {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 900;
+  margin-bottom: var(--space-2);
 }
 .medal {
   width: 92px;
@@ -1513,14 +1665,36 @@ button {
   font-weight: 900;
   margin-bottom: var(--space-3);
 }
-.pause .menu {
-  margin: var(--space-4) auto 0;
-}
-
 /* The HUD's shooting rows are not the results card's rows. */
 #hud .rows .row {
   background: none;
   padding: 0;
   border-radius: 0;
   justify-content: flex-start;
+}
+
+/* Results rows on the navy panel. */
+.panel .row {
+  background: var(--menu-row);
+  color: var(--white);
+  font-style: italic;
+}
+.panel .row b {
+  font-weight: 800;
+}
+.panel .coins {
+  color: var(--gold);
+}
+.panel .best {
+  color: var(--cyan);
+  text-transform: uppercase;
+  font-style: italic;
+}
+.panel .row .pips i[data-hit] {
+  border-color: var(--white);
+}
+
+/* A menu over the race: the HUD steps back so the menu and its top bar stand alone. */
+#hud[data-menu] {
+  visibility: hidden;
 }
