@@ -1,0 +1,30 @@
+# Status — Whitebeat prototype
+
+- Goal: 2–3 day prototype of one sprint race on one stadium loop, with kill criteria measured (spec /home/claude/research/biatlon.md).
+- Branch: `prototype` (main has only the initial commit). Local repo, no remote, nothing pushed or deployed.
+- Checks (2026-12-20): lint OK, typecheck OK, unit tests 16/16, build OK, e2e 2/2 on E2E_PORT 49617.
+
+## Done
+
+- Race logic (pure, deterministic, 60 Hz): 300 m loop with climbs/descents, 3 laps, prone + standing bouts, penalty loop 48 m per miss, 5 AI rivals with pacing and shooting %, drafting, lane assist, split gap, results and coins.
+- Controls: hold = ski by itself (auto stride, auto tuck downhill); press on the closing ring = judged push with a perfect-streak bonus; swipe / A,D = change groove. Range: press = hold breath, drag = sight correction, release = fire; P = pause.
+- Heart rate rises with effort (more uphill), falls in the tuck and on the mat; red zone > 3 s = weaker pushes. Sight sways with breath, kicks on each heartbeat, shrinks while the breath is held; wind in clicks.
+- Scene: stylised three.js snow valley with low sun, sky shader, glow, cold shadows, sparkle, groomed track with grooves, instanced forest with long tree shadows, mountains, falling snow, spray and breath puffs, stadium (arch, banners, waving flags, stands with crowd), range (mats, berm, boards with flipping white flaps, wind flags), penalty oval. Athlete = CC0 Quaternius humanoid with procedural stride / tuck / prone / standing / cheer poses, skis, poles, rifle, hat, goggles.
+- HUD (no sound needed): pulsing heart with bpm and zone band (red also hatched + shake), clock, lap/range marks, place and split gap, stride ring under the skier, Perfect/Good/Slip popups, tuck chevrons, penalty flags, scope with beat-flash rim, breath arc, target pips, wind arrow; hand hints. EN/CS. Results: time, place, hits per bout, coins, best.
+
+## Kill criteria (measured)
+
+1. **Skiing on touch** (`npm run sim -- 16`, thumb: 90 ms taps, 45 ms SD, 4 % lapses): rhythm every stride 77–78 taps/min (≈1.3/s), place 1.1; hold + rhythm on climbs/sprint 46 taps/min, place 1.5; hold only 7 taps/min, place 2.2; mashing 279/min, place 5.0; no input still finishes (6th). Timing SD 30/60/90 ms → 94/92/79 % perfect. Picked: hold-to-ski + rhythm bonus taps (LOG). Whether it is *fun* cannot be measured by a bot.
+2. **Shooting in ≤ 10 s without text**: not testable without people. Proxies: first prone tap without any technique hits 80 % at 150 bpm (95 % at 130), so the first tap is usually rewarded with a white flap; standing quick taps ~20 %, patient 100 % at ≤ 150 bpm / 74 % at 170. Cues are visual (hand hint, beat flash, breath arc, pips, penalty flags). Needs the critic's test with 3–5 new players.
+3. **60 fps feasibility** (`tools/capture/perf.ts`, start grid = heaviest scene): game JS 1.2 ms/frame phone viewport, 0.9 ms desktop; with 4× CPU throttle 6.5 / 4.6 ms; renderer.render submission 2.1 ms (11.8 ms at 4×). 66–71 draw calls, ~211 k triangles incl. the shadow pass (budget 120 calls / 250 k mobile). No real GPU here: fps on a phone/Chromebook is not measured.
+
+## Deliverables
+
+- `dist/` (relative base): index.html, assets/index-*.js (742 kB, 194 kB gzip), assets/index-*.css, models/athlete.glb (0.42 MB); 1.2 MB total.
+- `/mnt/user-data/outputs/whitebeat-01…10-*.jpg` (phone 390×844), `/mnt/user-data/outputs/whitebeat.mp4` (≈52 s, stepped clock, CS).
+
+## Open (minor)
+
+- Fun not verified by a human; rivals beatable too easily with good play; desktop screenshots not taken.
+- app.css still has a few raw rgba values outside tokens.css; countdown "Go" contrast on snow; approach curve can overlap rivals at the mats.
+- No auto-pause on tab hide, no CrazyGames SDK (out of prototype scope).
