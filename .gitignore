@@ -35,4 +35,3 @@ dist-ssr
 .env
 /test-results/
 test-results/
-public/_scratch/

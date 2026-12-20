@@ -24,12 +24,14 @@ import {
   type Material,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { LAP_LENGTH } from '../logic/track.ts'
-import { courseFlags, forest, rocks, type Forest } from './forest.ts'
+import { courseFlags, forest, nearFirs, rocks, type Forest } from './forest.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, nearTrack, PENALTY, penaltyPoint, RANGE_X, trackPoint } from './layout.ts'
 import type { SceneTextures } from './assets.ts'
 import { sky, treelines } from './scenery.ts'
-import { TRACK_HALF, TRACK_REPEAT, trackSnow, valleySnow } from './snow.ts'
+import { setSnowTextures, TRACK_HALF, TRACK_REPEAT, trackSnow, valleySnow } from './snow.ts'
 import { stadium } from './stadium.ts'
 import { FOG, HAZE, skyProbe, SUN_COLOUR, SUN_DIR, SUN_INTENSITY, type Quality } from './style.ts'
 
@@ -63,7 +65,36 @@ export interface Boards {
 
 export const SLOTS = 6
 
-export function buildWorld(quality: Quality, textures: SceneTextures): World {
+/** Poly Haven props (tools/props.ts): the boulder, baked to float geometry in model space. */
+export interface Props {
+  boulder: BufferGeometry
+}
+
+export async function loadProps(base: string): Promise<Props> {
+  const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(`${base}models/props.glb`)
+  gltf.scene.updateMatrixWorld(true)
+  const bake = (name: string): BufferGeometry => {
+    const mesh = gltf.scene.getObjectByName(name) as Mesh
+    const src = mesh.geometry
+    const geo = new BufferGeometry()
+    // Quantised attributes: read them denormalised into floats, then apply the node's dequantising transform.
+    for (const [key, size] of [['position', 3], ['normal', 3], ['uv', 2], ['_half', 1]] as const) {
+      const a = src.getAttribute(key)
+      if (!a) continue
+      const out = new Float32Array(a.count * size)
+      for (let i = 0; i < a.count; i++) for (let c = 0; c < size; c++) out[i * size + c] = a.getComponent(i, c)
+      geo.setAttribute(key, new Float32BufferAttribute(out, size))
+    }
+    geo.setIndex(src.index ? Array.from(src.index.array) : null)
+    geo.applyMatrix4(mesh.matrixWorld)
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals()
+    return geo
+  }
+  return { boulder: bake('boulder') }
+}
+
+export function buildWorld(quality: Quality, textures: SceneTextures, props: Props): World {
+  setSnowTextures(textures.snow, textures['snow-nor'])
   const scene = new Scene()
   const time = { value: 0 }
   const wind = { value: 0 }
@@ -94,7 +125,7 @@ export function buildWorld(quality: Quality, textures: SceneTextures): World {
   scene.add(terrain(quality))
   scene.add(trackRibbon(), penaltyTrack())
   const trees = forest(quality, groundHeight, textures.spruces)
-  scene.add(trees.group, rocks(groundHeight), courseFlags(time))
+  scene.add(trees.group, rocks(groundHeight, props.boulder, { rock: textures.rock, rockNor: textures['rock-nor'] }), nearFirs(groundHeight, textures.spruces), courseFlags(time))
   const arena = stadium(time, quality, textures)
   scene.add(arena.group)
   const boards = range(scene)

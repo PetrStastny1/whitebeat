@@ -1,13 +1,15 @@
-import { CanvasTexture, DataTexture, LinearMipmapLinearFilter, MeshLambertMaterial, RepeatWrapping, RGBAFormat, SRGBColorSpace, Vector2 } from 'three'
+import { CanvasTexture, DataTexture, LinearMipmapLinearFilter, MeshStandardMaterial, RepeatWrapping, RGBAFormat, SRGBColorSpace, Texture, Vector2 } from 'three'
 import { seeded } from '../logic/rng.ts'
 import { GLSL_NOISE } from './noise.ts'
 import { SUN_DIR, type Quality } from './style.ts'
 
 /**
- * Snow surfaces: the untouched snow of the valley and the groomed course. Both are Lambert lit by the sun and the
- * HDRI sky probe (so shade comes out blue), share a sparkle (tiny glints that only show in sunlight, stronger
- * towards the sun's mirror direction) and differ in their surface: wind ripples on the valley snow, a generated
- * corduroy normal map (fine ridges across, deep classic groove pairs, skate scuffs) on the course.
+ * Snow surfaces: the untouched snow of the valley and the groomed course. Both are PBR (standard) lit by the sun
+ * and the HDRI sky probe (so shade comes out blue), carry the Poly Haven snow_02 detail (its normal and roughness
+ * maps tiled in world space at two scales, its albedo's fine light/dark), share a sparkle (tiny glints that only
+ * show in sunlight, stronger towards the sun's mirror direction) and differ in their larger surface: wind ripples
+ * on the valley snow, a generated corduroy normal map (fine ridges across, deep classic groove pairs, skate
+ * scuffs) on the course.
  */
 
 /** Track half width: a skating lane in the middle, a pair of classic grooves near each edge. */
@@ -35,22 +37,52 @@ const SPARKLE = `
   outgoingLight += vec3(1.9, 1.85, 1.75) * sGlint * (0.35 + 1.4 * sToward) * sNear * sLit;
 }`
 
-function snowShader(material: MeshLambertMaterial, ripple: string): MeshLambertMaterial {
+/** Poly Haven snow maps, set once before the materials are made. */
+let SNOW: { col: Texture; nor: Texture } | null = null
+export function setSnowTextures(col: Texture, nor: Texture): void {
+  SNOW = { col, nor }
+}
+
+/** The detail: two tile sizes so the repeat does not read; it fades out with distance (mips would grey it anyway). */
+const DETAIL = `
+vec2 sdUv1 = vSnowWorld.xz / 1.7;
+vec2 sdUv2 = vSnowWorld.xz / 6.3 + 0.37;
+vec4 sdN1 = texture2D(snowNor, sdUv1);
+vec4 sdN2 = texture2D(snowNor, sdUv2);
+float sdDist = length(cameraPosition - vSnowWorld);
+float sdFade = 1.0 - smoothstep(30.0, 150.0, sdDist);
+float sdLum = dot(texture2D(snowCol, sdUv1).rgb, vec3(0.333)) * 0.6 + dot(texture2D(snowCol, sdUv2).rgb, vec3(0.333)) * 0.4;
+diffuseColor.rgb *= mix(1.0, clamp(sdLum / 0.78, 0.85, 1.08), sdFade * detailAmount);
+float sdRough = mix(sdN1.b, sdN2.b, 0.4);`
+
+function snowShader(material: MeshStandardMaterial, ripple: string, detailAmount = 1): MeshStandardMaterial {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.sunDir = { value: SUN_DIR }
+    shader.uniforms.snowCol = { value: SNOW?.col ?? null }
+    shader.uniforms.snowNor = { value: SNOW?.nor ?? null }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSnowWorld;')
       .replace('#include <project_vertex>', '#include <project_vertex>\nvSnowWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform vec3 sunDir;\nvarying vec3 vSnowWorld;\n${GLSL_NOISE}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${ripple}`)
+      .replace('#include <common>', `#include <common>\nuniform vec3 sunDir;\nuniform sampler2D snowCol;\nuniform sampler2D snowNor;\nvarying vec3 vSnowWorld;\nconst float detailAmount = ${detailAmount.toFixed(2)};\n${GLSL_NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${DETAIL}`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.62, 0.95, sdRough);')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+${ripple}
+{
+  vec2 sd = (sdN1.rg * 2.0 - 1.0) * 0.9 + (sdN2.rg * 2.0 - 1.0) * 0.6;
+  normal = normalize(normal + (viewMatrix * vec4(sd.x, 0.0, sd.y, 0.0)).xyz * sdFade * detailAmount);
+}`,
+      )
       .replace('#include <opaque_fragment>', `${SPARKLE}\n#include <opaque_fragment>`)
   }
   return material
 }
 
 /** Valley snow: white with a wind-rippled surface (normal from noise, two scales on high quality). */
-export function valleySnow(quality: Quality): MeshLambertMaterial {
+export function valleySnow(quality: Quality): MeshStandardMaterial {
   const heights =
     quality === 'high'
       ? `float h0 = nFbm(sp * 0.45) + nNoise(sp * 3.1) * 0.12 + nNoise(sp * 11.0) * 0.025;
@@ -58,7 +90,7 @@ export function valleySnow(quality: Quality): MeshLambertMaterial {
   float hz = nFbm((sp + vec2(0.0, 0.06)) * 0.45) + nNoise((sp + vec2(0.0, 0.06)) * 3.1) * 0.12 + nNoise((sp + vec2(0.0, 0.06)) * 11.0) * 0.025;`
       : `float h0 = nNoise(sp * 0.6); float hx = nNoise((sp + vec2(0.06, 0.0)) * 0.6); float hz = nNoise((sp + vec2(0.0, 0.06)) * 0.6);`
   return snowShader(
-    new MeshLambertMaterial({ color: '#ffffff', vertexColors: true }),
+    new MeshStandardMaterial({ color: '#ffffff', vertexColors: true, metalness: 0 }),
     `{
   vec2 sp = vSnowWorld.xz;
   float fade = 1.0 - smoothstep(25.0, 110.0, length(cameraPosition - vSnowWorld));
@@ -173,13 +205,14 @@ function grooveColour(height: Float32Array, W: number, H: number): CanvasTexture
   return t
 }
 
-let track: MeshLambertMaterial | null = null
+let track: MeshStandardMaterial | null = null
 
 /** The course material (shared by the loop and the penalty oval). */
-export function trackSnow(): MeshLambertMaterial {
+export function trackSnow(): MeshStandardMaterial {
   if (track) return track
   const { normal, height, W, H } = corduroy()
-  const material = new MeshLambertMaterial({
+  const material = new MeshStandardMaterial({
+    metalness: 0,
     map: grooveColour(height, W, H),
     normalMap: normal,
     normalScale: new Vector2(1, 1),
@@ -188,6 +221,7 @@ export function trackSnow(): MeshLambertMaterial {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
-  track = snowShader(material, '')
+  // The groomed course: the detail at half strength (the corduroy is the main relief).
+  track = snowShader(material, '', 0.5)
   return track
 }

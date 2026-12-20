@@ -6,7 +6,6 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   Group,
-  IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
@@ -14,13 +13,15 @@ import {
   MeshBasicMaterial,
   MeshDepthMaterial,
   MeshLambertMaterial,
+  MeshStandardMaterial,
+  Euler,
   PlaneGeometry,
   Quaternion,
   Vector3,
   type Material,
   type Texture,
 } from 'three'
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { seeded } from '../logic/rng.ts'
 import { LAP_LENGTH } from '../logic/track.ts'
 import { inStadium, nearTrack, PENALTY, RANGE_X, trackPoint, BOARD_Z } from './layout.ts'
@@ -164,54 +165,176 @@ export function forest(quality: 'high' | 'low', groundHeight: (x: number, z: num
 }
 
 /** Rocks on the banks of the forest stretch: lumpy, half buried, with snow on their tops. */
-export function rocks(groundHeight: (x: number, z: number) => number): InstancedMesh {
-  const ico = new IcosahedronGeometry(1, 3)
-  ico.deleteAttribute('uv')
-  ico.deleteAttribute('normal')
-  const geo = mergeVertices(ico)
-  const pos = geo.attributes.position as BufferAttribute
-  for (let i = 0; i < pos.count; i++) {
-    const v = new Vector3().fromBufferAttribute(pos, i)
-    const k = 1 + Math.sin(v.x * 3.1 + v.y * 2.3) * 0.16 + Math.sin(v.z * 5.7 - v.x * 1.3) * 0.08 + Math.cos(v.y * 9.1 + v.z * 4) * 0.05
-    v.multiplyScalar(k)
-    // Flat-ish top shelves and a buried base.
-    if (v.y > 0.45) v.y = 0.45 + (v.y - 0.45) * 0.5
-    if (v.y < -0.2) v.y = -0.2 + (v.y + 0.2) * 0.3
-    pos.setXYZ(i, v.x, v.y, v.z)
+/** Rock textures: rock_face colour and its packed normal (RG) + roughness (B), tiling. */
+export interface RockTextures {
+  rock: Texture
+  rockNor: Texture
+}
+
+/**
+ * Rock with snow on it: the rock_face texture mapped triplanar in world space (no UVs needed, no stretching on the
+ * scanned boulder), its normal map blended per plane, and snow on everything that faces up (world normal after the
+ * rock's own bumps, broken by noise): white, rough, smooth. Standard (PBR) shading.
+ */
+function snowyRock(tex: RockTextures): MeshStandardMaterial {
+  const material = new MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, metalness: 0 })
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.rockMap = { value: tex.rock }
+    shader.uniforms.rockNor = { value: tex.rockNor }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockN;\nvarying vec3 vRockP;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vec4 rockP = vec4(transformed, 1.0);
+vec3 rockN0 = objectNormal;
+#ifdef USE_INSTANCING
+rockP = instanceMatrix * rockP;
+rockN0 = mat3(instanceMatrix) * rockN0;
+#endif
+vRockP = (modelMatrix * rockP).xyz;
+vRockN = normalize(mat3(modelMatrix) * rockN0);`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform sampler2D rockMap;\nuniform sampler2D rockNor;\nvarying vec3 vRockN;\nvarying vec3 vRockP;\n${GLSL_NOISE}`)
+      .replace(
+        '#include <map_fragment>',
+        `vec3 rN = normalize(vRockN);
+vec3 tw = pow(abs(rN), vec3(4.0));
+tw /= dot(tw, vec3(1.0));
+vec2 uvX = vRockP.zy * 0.45;
+vec2 uvY = vRockP.xz * 0.45;
+vec2 uvZ = vRockP.xy * 0.45;
+vec3 rockAlb = texture2D(rockMap, uvX).rgb * tw.x + texture2D(rockMap, uvY).rgb * tw.y + texture2D(rockMap, uvZ).rgb * tw.z;
+vec4 nX = texture2D(rockNor, uvX);
+vec4 nY = texture2D(rockNor, uvY);
+vec4 nZ = texture2D(rockNor, uvZ);
+// Whiteout-style blend: each plane's tangent normal added on the axes of that plane.
+vec2 dX = nX.rg * 2.0 - 1.0;
+vec2 dY = nY.rg * 2.0 - 1.0;
+vec2 dZ = nZ.rg * 2.0 - 1.0;
+vec3 rockWorldN = normalize(rN + (vec3(0.0, dX.y, dX.x) * sign(rN.x) * tw.x + vec3(dY.x, 0.0, dY.y) * tw.y + vec3(dZ.x, dZ.y, 0.0) * sign(rN.z) * tw.z) * 1.3);
+float rockRough = nX.b * tw.x + nY.b * tw.y + nZ.b * tw.z;
+// Snow: on what faces up, thicker in the hollows of the noise; it hides the rock's bumps.
+float snowN = nNoise(vRockP.xz * 1.7 + vRockP.y * 0.6) - 0.5 + (nNoise(vRockP.xz * 7.0) - 0.5) * 0.35;
+float snowAmt = smoothstep(0.38, 0.55, rockWorldN.y + snowN * 0.55);
+diffuseColor.rgb *= mix(rockAlb * 0.95, vec3(0.96, 0.975, 1.0), snowAmt);
+vec3 rockFinalN = normalize(mix(rockWorldN, rN, snowAmt * 0.85));`,
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(0.7, 1.0, rockRough), 0.78, snowAmt);')
+      .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(rockFinalN, 0.0)).xyz);')
   }
-  geo.computeVertexNormals()
-  const flat = geo
-  paint(flat, (x, y, z) => {
-    const n = 0.5 + Math.sin(x * 9 + z * 7) * 0.25 + Math.sin(y * 13) * 0.15
-    return [0.2 + n * 0.12, 0.2 + n * 0.11, 0.21 + n * 0.1]
-  })
-  const material = snowCovered(new MeshLambertMaterial({ vertexColors: true }), { threshold: 0.55, noise: 0.7, scale: 2.3 })
+  return material
+}
+
+/** Splits placements into chunks along the course, each an InstancedMesh with its own bounds (the frustum culls them). */
+function chunked(geometry: BufferGeometry, material: Material, placed: { s: number; m: Matrix4 }[], span: number, shadows: boolean): Group {
+  const group = new Group()
+  const byChunk = new Map<number, Matrix4[]>()
+  for (const p of placed) {
+    const k = Math.floor(p.s / span)
+    if (!byChunk.has(k)) byChunk.set(k, [])
+    byChunk.get(k)!.push(p.m)
+  }
+  for (const mats of byChunk.values()) {
+    const mesh = new InstancedMesh(geometry, material, mats.length)
+    mats.forEach((mm, i) => mesh.setMatrixAt(i, mm))
+    mesh.computeBoundingSphere()
+    mesh.castShadow = shadows
+    mesh.receiveShadow = true
+    group.add(mesh)
+  }
+  return group
+}
+
+/**
+ * Rocky banks: the scanned Poly Haven boulder (decimated) in clusters on the banks along stretches of the forest
+ * part of the loop (one side at a time, like the reference's left bank), half buried, snow on their tops, plus
+ * single stones scattered further out.
+ */
+export function rocks(groundHeight: (x: number, z: number) => number, boulder: BufferGeometry, tex: RockTextures): Group {
+  const material = snowyRock(tex)
   const rng = seeded(17)
-  const mats: Matrix4[] = []
-  const m = new Matrix4()
+  const placed: { s: number; m: Matrix4 }[] = []
   const q = new Quaternion()
-  for (let s = 0; s < LAP_LENGTH && mats.length < 150; s += 1.6) {
-    // Only along the forest part of the loop, not in the stadium.
-    if (s < 40 || s > 262) continue
-    if (rng() > 0.55) continue
+  const put = (s: number, side: number, d: number, size: number, sink: number): void => {
+    const p = trackPoint(s, 0)
+    const x = p.x - Math.sin(p.yaw) * side * d
+    const z = p.z + Math.cos(p.yaw) * side * d
+    if (inStadium(x, z)) return
+    q.setFromEuler(new Euler((rng() - 0.5) * 0.5, rng() * 6.28, (rng() - 0.5) * 0.5))
+    const m = new Matrix4().compose(new Vector3(x, groundHeight(x, z) - size * sink, z), q, new Vector3(size * (0.8 + rng() * 0.5), size * (0.6 + rng() * 0.5), size * (0.8 + rng() * 0.5)))
+    placed.push({ s, m })
+  }
+  // Bank clusters: where the course climbs or drops, rocks crowd the bank on one side.
+  const banks: [number, number, number][] = [
+    [44, 88, -1],
+    [118, 168, 1],
+    [198, 236, -1],
+    [246, 262, 1],
+  ]
+  for (const [from, to, side] of banks) {
+    for (let s = from; s < to; s += 2 + rng() * 2) {
+      put(s, side, 5.6 + rng() * 2, 0.8 + rng() * 1.5, 0.3)
+      if (rng() < 0.4) put(s + rng(), side, 7.6 + rng() * 3, 1.4 + rng() * 2.2, 0.35)
+    }
+  }
+  // Stones further out, both sides.
+  for (let s = 40; s < 262; s += 6) if (rng() < 0.4) put(s, rng() < 0.5 ? -1 : 1, 9 + rng() * 7, 0.6 + rng() * 1.2, 0.3)
+  return chunked(boulder, material, placed, 40, true)
+}
+
+/**
+ * Young spruces right by the track with real volume: three crossed cards per tree (fixed in the world, 60° apart)
+ * from the spruce atlas, so walking past them shows parallax instead of a card turning to the camera; they cast
+ * their silhouettes. Chunked along the course so the frustum culls them. The camera-facing forest stays behind.
+ * (The Poly Haven fir sapling was tried here: its 157 k triangles of needles decimated to a budget of ~2 k read
+ * as bare twigs; LOG "Athletes".)
+ */
+export function nearFirs(groundHeight: (x: number, z: number) => number, atlas: Texture): Group {
+  const cards: BufferGeometry[] = []
+  for (let k = 0; k < 3; k++) cards.push(new PlaneGeometry(0.625, 1).translate(0, 0.5, 0).rotateY((k * Math.PI) / 3))
+  const geo = mergeGeometries(cards)
+  const material = new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, alphaToCoverage: true, color: '#d3dbe6', side: DoubleSide })
+  material.customProgramCacheKey = () => 'cross-cards'
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float variant;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((mod(variant, 3.0) + vMapUv.x) / 3.0, (1.0 - floor(variant / 3.0) + vMapUv.y) / 2.0);')
+  }
+  const depth = new MeshDepthMaterial({ map: atlas, alphaTest: 0.5, side: DoubleSide })
+  depth.onBeforeCompile = material.onBeforeCompile
+  depth.customProgramCacheKey = () => 'cross-cards-depth'
+  const rng = seeded(43)
+  const placed: { s: number; m: Matrix4; v: number }[] = []
+  for (let s = 36; s < 270; s += 3 + rng() * 5) {
     const p = trackPoint(s, 0)
     const side = rng() < 0.5 ? -1 : 1
-    const d = 7.4 + rng() * 6
+    const d = 6.2 + rng() * 2.6
     const x = p.x - Math.sin(p.yaw) * side * d
     const z = p.z + Math.cos(p.yaw) * side * d
     if (inStadium(x, z)) continue
-    const big = rng() < 0.2
-    const sx = (big ? 1.2 : 0.45) + rng() * (big ? 1.0 : 0.6)
-    q.setFromAxisAngle(new Vector3(0, 1, 0), rng() * 6.28)
-    m.compose(new Vector3(x, groundHeight(x, z) - sx * 0.2, z), q, new Vector3(sx, sx * (0.55 + rng() * 0.4), sx * (0.8 + rng() * 0.5)))
-    mats.push(m.clone())
+    const h = 2.6 + rng() * 3.4
+    placed.push({ s, v: Math.floor(rng() * 6), m: new Matrix4().compose(new Vector3(x, groundHeight(x, z) - 0.15, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), rng() * 6.28), new Vector3(h, h, h)) })
   }
-  const mesh = new InstancedMesh(flat, material as Material, mats.length)
-  mats.forEach((mm, i) => mesh.setMatrixAt(i, mm))
-  mesh.computeBoundingSphere()
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  return mesh
+  const group = new Group()
+  const byChunk = new Map<number, typeof placed>()
+  for (const p of placed) {
+    const k = Math.floor(p.s / 45)
+    if (!byChunk.has(k)) byChunk.set(k, [])
+    byChunk.get(k)!.push(p)
+  }
+  for (const list of byChunk.values()) {
+    const g = geo.clone()
+    g.setAttribute('variant', new InstancedBufferAttribute(new Float32Array(list.map((p) => p.v)), 1))
+    const mesh = new InstancedMesh(g, material, list.length)
+    list.forEach((p, i) => mesh.setMatrixAt(i, p.m))
+    mesh.computeBoundingSphere()
+    mesh.customDepthMaterial = depth
+    mesh.castShadow = true
+    group.add(mesh)
+  }
+  return group
 }
 
 /** Red course flags (a few blue ones) on thin poles along both track edges, waving in one draw call. */

@@ -1,6 +1,6 @@
 // Look frames: the player placed at chosen points of the course, the race running with the thumb bot on a stepped
 // clock, then a screenshot. Usage: node tools/capture/look.ts <baseUrl> <outDir> <w> <h> [q] [shots...]
-// A shot is name:s (lap metres on lap 1, e.g. ski:236) or name:range (first range, scope view) or name:approach.
+// A shot is name:s (lap metres on lap 1, e.g. ski:236), name:range (first range, scope view), name:finish (results).
 import { chromium } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 
@@ -14,7 +14,7 @@ for (const shot of shots.length ? shots : ['ski:236']) {
   page.on('pageerror', (e) => console.log('pageerror:', e.message))
   page.on('console', (m) => m.type() === 'error' && console.log('console:', m.text()))
   await page.addInitScript(() => localStorage.clear())
-  await page.goto(`${base}?manual&test&seed=3&lang=${process.env.LANG_CODE ?? 'cs'}&q=${q}`)
+  await page.goto(`${base}?manual&test&seed=3&lang=${process.env.LANG_CODE ?? "cs"}&q=${q}${process.env.URL_EXTRA ?? ""}`)
   await page.waitForFunction(() => 'captureFrame' in window, undefined, { timeout: 60000 })
   let now = 1000
   // Only the last few frames of a run are drawn (software GL is slow); the scene still updates every step.
@@ -38,7 +38,14 @@ for (const shot of shots.length ? shots : ['ski:236']) {
       await page.evaluate(() => (window as any).whitebeat.fastForward(0.05))
     }
     await page.evaluate(() => (window as any).whitebeat.assetsReady())
+    await page.evaluate(() => (window as any).whitebeat.view.snapVisuals())
     await step(name.startsWith('setup') ? 31 : 40, 3)
+  } else if (where === 'finish') {
+    // The finish: the last lap's end, then the results card over the cheering skier.
+    await page.evaluate(() => (window as any).whitebeat.toLapEnd(3))
+    for (let i = 0; i < 400 && (await page.evaluate(() => (window as any).whitebeat.mode())) !== 'results'; i++) await step(1)
+    await page.evaluate(() => (window as any).whitebeat.assetsReady())
+    await step(Number(process.env.FINISH_STEPS ?? 30), 3)
   } else {
     const s = Number(where)
     await page.evaluate((s) => {

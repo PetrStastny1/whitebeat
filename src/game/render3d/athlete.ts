@@ -1,5 +1,9 @@
 import {
   AnimationMixer,
+  type AnimationAction,
+  LoopOnce,
+  Skeleton,
+  Texture,
   Bone,
   Box3,
   BoxGeometry,
@@ -33,19 +37,26 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
 
 /**
- * The athlete: a CC0 humanoid (Quaternius, see THIRD_PARTY_NOTICES.md) driven by procedural poses, since no
- * CC0 skiing or shooting animation exists. Each bone is turned by a rotation given in the character's own
- * frame (x = its left, y = up, z = forward), relative to its parent, so a pose reads like a body: "thigh
- * forward 0.5, knee bent 0.4, torso leaning 0.3". The five materials of the file are merged into one mesh
- * with vertex colours (one draw call per athlete); skis, poles, rifle, hat and goggles are shared instanced
- * meshes posed from the bones every frame.
+ * The athletes. Near: the Mixamo humanoid (Remy, see THIRD_PARTY_NOTICES.md and tools/athletes.ts) in a
+ * skin-tight race suit painted per team in the shader (one shared geometry, a material per racer with its kit
+ * colours: one draw call each), with Mixamo clips for the start (breathing idle), the range (prone, prone fire,
+ * standing aim) and the finish (cheer, victory). Far: the old CC0 low-poly figure (Quaternius) as the LOD.
+ * Skiing is posed procedurally on either skeleton: each bone is turned by a rotation given in the character's own
+ * frame (x = its left, y = up, z = forward), relative to its parent, so a pose reads like a body. Skis, poles,
+ * rifle, cap, goggles and bibs are shared instanced meshes posed from the bones every frame.
  */
 
 export const ATHLETE_HEIGHT = 1.78
 
-export async function loadAthlete(base: string): Promise<GLTF> {
+export interface AthleteModels {
+  racer: GLTF
+  lod: GLTF
+}
+
+export async function loadAthlete(base: string): Promise<AthleteModels> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  return loader.loadAsync(`${base}models/athlete.glb`)
+  const [racer, lod] = await Promise.all([loader.loadAsync(`${base}models/racer.glb`), loader.loadAsync(`${base}models/athlete.glb`)])
+  return { racer, lod }
 }
 
 export type BoneName =
@@ -64,6 +75,25 @@ export type BoneName =
   | 'LowerLegR'
   | 'FootL'
   | 'FootR'
+
+/** Mixamo bone names (GLTFLoader drops the colon of "mixamorig:"). */
+const MIXAMO: Record<BoneName, string> = {
+  Hips: 'mixamorigHips',
+  Abdomen: 'mixamorigSpine',
+  Torso: 'mixamorigSpine2',
+  Neck: 'mixamorigNeck',
+  Head: 'mixamorigHead',
+  UpperArmL: 'mixamorigLeftArm',
+  UpperArmR: 'mixamorigRightArm',
+  LowerArmL: 'mixamorigLeftForeArm',
+  LowerArmR: 'mixamorigRightForeArm',
+  UpperLegL: 'mixamorigLeftUpLeg',
+  UpperLegR: 'mixamorigRightUpLeg',
+  LowerLegL: 'mixamorigLeftLeg',
+  LowerLegR: 'mixamorigRightLeg',
+  FootL: 'mixamorigLeftFoot',
+  FootR: 'mixamorigRightFoot',
+}
 
 const BONES: BoneName[] = ['Hips', 'Abdomen', 'Torso', 'Neck', 'Head', 'UpperArmL', 'UpperArmR', 'LowerArmL', 'LowerArmR', 'UpperLegL', 'UpperLegR', 'LowerLegL', 'LowerLegR', 'FootL', 'FootR']
 
@@ -95,29 +125,218 @@ export const LOOKS: Look[] = [
 
 const SKIN = ['#e9b48f', '#c98d68', '#f1c7a5', '#a8714f']
 
-/** Prepared once from the glTF: the material, the scale to athlete height and the shared gear. */
-export class AthleteKit {
-  readonly material: MeshStandardMaterial
-  readonly equipment: Equipment
-  readonly scale: number
-  /** Height of the top of the head above the head bone's pivot, in metres. */
-  readonly headTop: number
-  private readonly gltf: GLTF
+/** Where the gear sits on a body (metres, in the bone frames). */
+export interface GearFit {
+  /** Height of the top of the head above the head bone's pivot. */
+  headTop: number
+  /** Bib offsets from the torso bone: height, out to the chest, out to the back. */
+  bib: { y: number; front: number; back: number }
+}
 
-  constructor(gltf: GLTF, capacity: number) {
-    this.gltf = gltf
-    this.material = athleteMaterial()
-    const probe = new Rig(gltf, LOOKS[0], SKIN[0], this.material, 1)
-    const box = new Box3().setFromObject(probe.model, true)
-    this.scale = ATHLETE_HEIGHT / (box.max.y - box.min.y)
-    this.headTop = (box.max.y - probe.at('Head').y) * this.scale
+/** One body type, prepared once: the glTF, the scale to athlete height, the bone names, gear fit. */
+interface BodySpec {
+  kind: 'racer' | 'lod'
+  gltf: GLTF
+  names: Record<BoneName, string>
+  scale: number
+  fit: GearFit
+  /** Racer: the shared geometry (all parts merged, a part id per vertex) and its skeleton's bone names and inverses. */
+  shared?: { geometry: BufferGeometry; bones: string[]; inverses: Matrix4[] }
+  /** LOD: the vertex-colour material shared by all. */
+  material?: MeshStandardMaterial
+}
+
+export interface AthleteTextures {
+  map: Texture
+  normal: Texture
+}
+
+/** Prepared once: both body types and the shared gear. */
+export class AthleteKit {
+  readonly equipment: Equipment
+  readonly racer: BodySpec
+  readonly lod: BodySpec
+  private readonly textures: AthleteTextures
+
+  constructor(models: AthleteModels, capacity: number, textures: AthleteTextures) {
+    this.textures = textures
+    const lodNames = Object.fromEntries(BONES.map((b) => [b, b])) as Record<BoneName, string>
+    this.lod = { kind: 'lod', gltf: models.lod, names: lodNames, scale: 1, fit: { headTop: 0, bib: { y: 0.11, front: 0.135, back: 0.15 } }, material: athleteMaterial() }
+    this.racer = { kind: 'racer', gltf: models.racer, names: MIXAMO, scale: 1, fit: { headTop: 0, bib: { y: 0.02, front: 0.13, back: 0.125 } }, shared: racerGeometry(models.racer) }
+    for (const spec of [this.racer, this.lod]) {
+      const probe = new Rig(spec, LOOKS[0], 0, this.material(spec, LOOKS[0], 0))
+      const box = new Box3().setFromObject(probe.model, true)
+      spec.scale = ATHLETE_HEIGHT / (box.max.y - box.min.y)
+      spec.fit.headTop = (box.max.y - probe.at('Head').y) * spec.scale
+    }
     this.equipment = new Equipment(capacity)
   }
 
-  /** A skinned copy in a look. */
-  rig(look: Look, skinIndex: number): Rig {
-    return new Rig(this.gltf, look, SKIN[skinIndex % SKIN.length], this.material, this.scale)
+  private material(spec: BodySpec, look: Look, i: number): Material {
+    return spec.kind === 'lod' ? spec.material! : racerMaterial(this.textures, look, i)
   }
+
+  /** A skinned copy in a look: the Mixamo racer, or the low-poly LOD. */
+  rig(look: Look, i: number, kind: 'racer' | 'lod' = 'racer'): Rig {
+    const spec = kind === 'racer' ? this.racer : this.lod
+    return new Rig(spec, look, i, this.material(spec, look, i))
+  }
+}
+
+const HAIR = ['#3b2a1e', '#6b4a2c', '#a07a4a', '#1d1a18', '#c9a16b', '#4a3526']
+
+/** Part ids of the racer's vertices: the suit's panels are painted from the kit colours. */
+const PART = { skin: 0, base: 1, trim: 2, white: 3, glove: 4, boot: 5, hair: 6 } as const
+
+/**
+ * The race suit material: the body texture only on the head (face, ears, neck), the kit colours everywhere else
+ * (base, panels, white accents, black gloves and boots, hair), a lycra sheen, the body's normal map for muscle
+ * definition where the body mesh is. One program for all racers; each has its own colours.
+ */
+function racerMaterial(textures: AthleteTextures, look: Look, i: number): MeshStandardMaterial {
+  const kit = [new Color('#ffffff'), new Color(look.suit), new Color(look.trim), new Color('#f2f4f8'), new Color('#121419'), new Color('#1b1e25'), new Color(HAIR[i % HAIR.length])]
+  const material = new MeshStandardMaterial({ map: textures.map, normalMap: textures.normal, roughness: 0.42, metalness: 0 })
+  material.normalScale.set(0.8, 0.8)
+  material.customProgramCacheKey = () => 'racer-suit'
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uKit = { value: kit }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float part;\nattribute float tex;\nvarying float vPart;\nvarying float vTex;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvPart = part;\nvTex = tex;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uKit[7];\nvarying float vPart;\nvarying float vTex;')
+      .replace(
+        '#include <map_fragment>',
+        `int part = int(vPart + 0.5);
+vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+// Suit fabric: a faint knit and seams catch the light; the face keeps its texture.
+vec3 kitColour = uKit[0];
+for (int k = 1; k < 7; k++) if (k == part) kitColour = uKit[k];
+diffuseColor.rgb *= part == 0 ? sampledDiffuseColor.rgb : kitColour;`,
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = part == 0 ? 0.62 : part == 6 ? 0.85 : part >= 4 ? 0.5 : 0.36;')
+      .replace('#include <normal_fragment_maps>', 'if (vTex > 0.5) {\n#include <normal_fragment_maps>\n}')
+      .replace(
+        '#include <opaque_fragment>',
+        `outgoingLight += vec3(0.85, 0.92, 1.0) * 0.2 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+#include <opaque_fragment>`,
+      )
+  }
+  return material
+}
+
+/**
+ * The racer's parts merged into one geometry (one draw call): body, suit (the shrink-wrapped clothes), hair and
+ * shoes, the skin indices remapped to one skeleton (by bone name). Each vertex gets a part id from its mesh, its
+ * strongest bone and where it sits along that bone in the bind pose (shoulder and knee panels, white cuffs, side
+ * panels on the torso), and a flag for the body texture (the only part with UVs).
+ */
+function racerGeometry(gltf: GLTF): { geometry: BufferGeometry; bones: string[]; inverses: Matrix4[] } {
+  const meshes: SkinnedMesh[] = []
+  gltf.scene.updateMatrixWorld(true)
+  gltf.scene.traverse((o) => {
+    if (o instanceof SkinnedMesh) meshes.push(o)
+  })
+  const bones: string[] = []
+  const inverses: Matrix4[] = []
+  // Quantised meshes carry their dequantisation in their own inverse bind matrices (IBM = IBM_true · D). The mesh
+  // with the most joints sets the shared frame; every other mesh's positions are moved into it by
+  // D' = shared⁻¹ · own, measured on a joint both have.
+  meshes.sort((a, b) => b.skeleton.bones.length - a.skeleton.bones.length)
+  const into = new Map<SkinnedMesh, Matrix4>()
+  for (const mesh of meshes) {
+    let d = new Matrix4()
+    const k = mesh.skeleton.bones.findIndex((b) => bones.includes(b.name))
+    if (k >= 0) d = inverses[bones.indexOf(mesh.skeleton.bones[k].name)].clone().invert().multiply(mesh.skeleton.boneInverses[k])
+    into.set(mesh, d)
+    const undo = d.clone().invert()
+    mesh.skeleton.bones.forEach((b, j) => {
+      if (!bones.includes(b.name)) {
+        bones.push(b.name)
+        inverses.push(mesh.skeleton.boneInverses[j].clone().multiply(undo))
+      }
+    })
+  }
+  const index = new Map(bones.map((n, k) => [n, k]))
+  const p = new Vector3()
+  // Torso width in the bind pose, for the side panels.
+  const hipsX = new Vector3().setFromMatrixPosition(inverses[index.get('mixamorigHips')!].clone().invert()).x
+  const parts = meshes.map((mesh) => {
+    const src = mesh.geometry
+    // Parts by mesh name (the build merges the untextured materials, so their names do not tell).
+    const kind = /Hair/.test(mesh.name) ? 'hair' : /Shoe/.test(mesh.name) ? 'shoes' : /Body/.test(mesh.name) ? 'body' : 'suit'
+    const n = src.attributes.position.count
+    const geo = new BufferGeometry()
+    const pos = new Float32Array(n * 3)
+    const nor = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      p.fromBufferAttribute(src.attributes.position, i).applyMatrix4(into.get(mesh)!)
+      pos.set([p.x, p.y, p.z], i * 3)
+      nor.set([src.attributes.normal.getX(i), src.attributes.normal.getY(i), src.attributes.normal.getZ(i)], i * 3)
+    }
+    geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
+    geo.setAttribute('normal', new Float32BufferAttribute(nor, 3))
+    const uv = new Float32Array(n * 2)
+    if (src.attributes.uv) for (let i = 0; i < n; i++) uv.set([src.attributes.uv.getX(i), src.attributes.uv.getY(i)], i * 2)
+    geo.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+    const si = src.attributes.skinIndex
+    const sw = src.attributes.skinWeight
+    const idx = new Uint16Array(n * 4)
+    const wts = new Float32Array(n * 4)
+    const best = new Int32Array(n)
+    for (let i = 0; i < n; i++) {
+      let bw = -1
+      for (let k = 0; k < 4; k++) {
+        const bone = index.get(mesh.skeleton.bones[si.getComponent(i, k)].name)!
+        const w = sw.getComponent(i, k)
+        idx[i * 4 + k] = bone
+        wts[i * 4 + k] = w
+        if (w > bw) {
+          bw = w
+          best[i] = bone
+        }
+      }
+    }
+    geo.setAttribute('skinIndex', new Uint16BufferAttribute(idx, 4))
+    geo.setAttribute('skinWeight', new Float32BufferAttribute(wts, 4))
+    // Along-bone position: distance from the bone's origin over the farthest vertex of that bone in this mesh.
+    const dist = new Float32Array(n)
+    const reach = new Map<number, number>()
+    const torsoX = { max: 0 }
+    for (let i = 0; i < n; i++) {
+      p.fromArray(pos, i * 3)
+      const local = p.clone().applyMatrix4(inverses[best[i]])
+      dist[i] = local.length()
+      reach.set(best[i], Math.max(reach.get(best[i]) ?? 0, dist[i]))
+      if (/Spine/.test(bones[best[i]])) torsoX.max = Math.max(torsoX.max, Math.abs(p.x - hipsX))
+    }
+    const part = new Float32Array(n)
+    const tex = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const bone = bones[best[i]].replace('mixamorig', '')
+      const t = dist[i] / Math.max(1e-6, reach.get(best[i]) ?? 1)
+      let c: number
+      if (kind === 'hair') c = PART.hair
+      else if (kind === 'shoes' || /Foot|Toe/.test(bone)) c = PART.boot
+      else if (/Hand|Thumb|Index|Middle|Ring|Pinky/.test(bone)) c = PART.glove
+      else if (kind === 'body' && /Head|Neck|Eye/.test(bone)) c = PART.skin
+      else if (/Neck/.test(bone)) c = PART.trim
+      else if (/Shoulder/.test(bone)) c = PART.trim
+      else if (/ForeArm/.test(bone)) c = t > 0.86 ? PART.white : PART.base
+      else if (/Arm/.test(bone)) c = t < 0.5 ? PART.trim : t < 0.58 ? PART.white : PART.base
+      else if (/UpLeg/.test(bone)) c = t > 0.88 ? PART.trim : PART.base
+      else if (/Leg/.test(bone)) c = t < 0.12 ? PART.trim : t < 0.2 ? PART.white : t < 0.5 ? PART.trim : PART.base
+      else if (/Spine/.test(bone)) c = Math.abs(pos[i * 3] - hipsX) > torsoX.max * 0.78 ? PART.trim : PART.base
+      else c = PART.base
+      part[i] = c
+      tex[i] = kind === 'body' ? 1 : 0
+    }
+    geo.setAttribute('part', new Float32BufferAttribute(part, 1))
+    geo.setAttribute('tex', new Float32BufferAttribute(tex, 1))
+    geo.setIndex(src.index ? Array.from(src.index.array) : null)
+    return geo
+  })
+  return { geometry: mergeGeometries(parts), bones, inverses }
 }
 
 function athleteMaterial(): MeshStandardMaterial {
@@ -219,13 +438,26 @@ function mergedGeometry(meshes: SkinnedMesh[], look: Look, skin: string): Buffer
   return mergeGeometries(parts)
 }
 
-/** One athlete's skinned body and its pose state. */
+/** Clips of the racer: ground contact per clip (the bone that rests on the snow and its height). */
+const CLIP_GROUND: Record<string, { bones: BoneName[]; lift: number }> = {
+  idle: { bones: ['FootL', 'FootR'], lift: 0.085 },
+  aim: { bones: ['FootL', 'FootR'], lift: 0.085 },
+  cheer: { bones: ['FootL', 'FootR'], lift: 0.085 },
+  victory: { bones: ['FootL', 'FootR'], lift: 0.085 },
+  prone: { bones: ['Hips', 'Torso'], lift: 0.13 },
+  proneFire: { bones: ['Hips', 'Torso'], lift: 0.13 },
+}
+export type ClipName = 'idle' | 'prone' | 'proneFire' | 'aim' | 'cheer' | 'victory'
+
+/** One athlete's skinned body and its pose state: procedural poses, blended with Mixamo clips where it has them. */
 export class Rig {
   readonly root = new Group()
   readonly model: Object3D
   readonly holder = new Group()
   readonly mesh: SkinnedMesh
   readonly bones = new Map<BoneName, Bone>()
+  readonly kind: 'racer' | 'lod'
+  readonly fit: GearFit
   private readonly restLocal = new Map<BoneName, Quaternion>()
   private readonly restWorld = new Map<BoneName, Quaternion>()
   private readonly restWorldInv = new Map<BoneName, Quaternion>()
@@ -234,9 +466,26 @@ export class Rig {
   private readonly current: Pose = { bones: {}, lie: 0, turn: 0 }
   private readonly parentOf = new Map<BoneName, BoneName | null>()
   readonly scale: number
+  /** The low-poly file's feet are IK targets parented to the root bone: they are placed at the ankles by hand. */
+  private readonly ikFeet: boolean
+  // Clips.
+  private readonly mixer: AnimationMixer | null = null
+  private readonly actions = new Map<string, AnimationAction>()
+  private readonly skeletonBones: Bone[] = []
+  private readonly skeletonRest: Quaternion[] = []
+  private readonly hipsRest = new Vector3()
+  private readonly saved: Quaternion[] = []
+  private readonly savedHips = new Vector3()
+  /** The clip playing (or fading out) and how much it shows over the procedural pose. */
+  clip: ClipName | null = null
+  private clipWeight = 0
+  private lastClip: ClipName | null = null
 
-  constructor(gltf: GLTF, look: Look, skin: string, material: Material, scale: number) {
-    this.scale = scale
+  constructor(spec: BodySpec, look: Look, i: number, material: Material) {
+    this.kind = spec.kind
+    this.fit = spec.fit
+    this.scale = spec.scale
+    const gltf = spec.gltf
     const model = cloneSkinned(gltf.scene)
     this.model = model
     const skinned: SkinnedMesh[] = []
@@ -244,28 +493,46 @@ export class Rig {
       if (o instanceof SkinnedMesh) skinned.push(o)
     })
     const first = skinned[0]
-    this.mesh = new SkinnedMesh(mergedGeometry(skinned, look, skin), material)
-    this.mesh.position.copy(first.position)
-    this.mesh.quaternion.copy(first.quaternion)
-    this.mesh.scale.copy(first.scale)
-    first.parent!.add(this.mesh)
-    this.mesh.bind(first.skeleton, first.bindMatrix)
+    if (spec.shared) {
+      const byName = new Map<string, Bone>()
+      model.traverse((o) => {
+        if (o instanceof Bone) byName.set(o.name, o)
+      })
+      this.mesh = new SkinnedMesh(spec.shared.geometry, material)
+      model.add(this.mesh)
+      this.mesh.bind(new Skeleton(spec.shared.bones.map((n) => byName.get(n)!), spec.shared.inverses), new Matrix4())
+    } else {
+      this.mesh = new SkinnedMesh(mergedGeometry(skinned, look, SKIN[i % SKIN.length]), material)
+      this.mesh.position.copy(first.position)
+      this.mesh.quaternion.copy(first.quaternion)
+      this.mesh.scale.copy(first.scale)
+      first.parent!.add(this.mesh)
+      this.mesh.bind(first.skeleton, first.bindMatrix)
+    }
     for (const s of skinned) s.removeFromParent()
     this.mesh.frustumCulled = false
     this.mesh.castShadow = true
     // Rest = the idle clip's first frame (arms down, relaxed).
     const idle = gltf.animations.find((a) => a.name === 'idle')
     if (idle) {
+      // Sample the first frame, then keep it as the bones' own values (stopping the mixer restores the bind pose).
       const mixer = new AnimationMixer(model)
       mixer.clipAction(idle).play()
       mixer.update(0)
+      const posed: [Object3D, Quaternion, Vector3][] = []
+      model.traverse((o) => posed.push([o, o.quaternion.clone(), o.position.clone()]))
       mixer.stopAllAction()
+      mixer.uncacheRoot(model)
+      for (const [o, q, p] of posed) {
+        o.quaternion.copy(q)
+        o.position.copy(p)
+      }
     }
     model.updateMatrixWorld(true)
     const modelInv = new Quaternion()
     model.getWorldQuaternion(modelInv).invert()
     for (const name of BONES) {
-      const bone = model.getObjectByName(name) as Bone
+      const bone = model.getObjectByName(spec.names[name]) as Bone
       this.bones.set(name, bone)
       this.restLocal.set(name, bone.quaternion.clone())
       const w = bone.getWorldQuaternion(new Quaternion()).premultiply(modelInv)
@@ -273,44 +540,112 @@ export class Rig {
       this.restWorldInv.set(name, w.clone().invert())
       this.acc.set(name, new Quaternion())
     }
+    const boneObjects = new Map(BONES.map((n) => [this.bones.get(n)!, n]))
     for (const name of BONES) {
       let p = this.bones.get(name)!.parent
       let found: BoneName | null = null
       while (p && !found) {
-        if (BONES.includes(p.name as BoneName)) found = p.name as BoneName
+        found = boneObjects.get(p as Bone) ?? null
         p = p.parent
       }
       this.parentOf.set(name, found)
     }
-    // The feet are IK targets parented to the root bone, not to the shins: they are placed at the ankles by hand.
-    const modelInvM = model.matrixWorld.clone().invert()
-    for (const side of ['L', 'R'] as const) {
-      const shin = this.at(`LowerLeg${side}`).applyMatrix4(modelInvM)
-      const foot = this.at(`Foot${side}`).applyMatrix4(modelInvM)
-      this.ankle[side] = foot.sub(shin)
+    this.ikFeet = this.bones.get('FootL')!.parent !== this.bones.get('LowerLegL')
+    if (this.ikFeet) {
+      const modelInvM = model.matrixWorld.clone().invert()
+      for (const side of ['L', 'R'] as const) {
+        const shin = this.at(`LowerLeg${side}`).applyMatrix4(modelInvM)
+        const foot = this.at(`Foot${side}`).applyMatrix4(modelInvM)
+        this.ankle[side] = foot.sub(shin)
+      }
+    }
+    if (spec.kind === 'racer') {
+      this.mixer = new AnimationMixer(model)
+      for (const clip of gltf.animations) {
+        const action = this.mixer.clipAction(clip)
+        if (clip.name === 'proneFire') {
+          action.setLoop(LoopOnce, 1)
+          action.clampWhenFinished = true
+        }
+        this.actions.set(clip.name, action)
+      }
+      model.traverse((o) => {
+        if (o instanceof Bone) {
+          this.skeletonBones.push(o)
+          this.skeletonRest.push(o.quaternion.clone())
+          this.saved.push(new Quaternion())
+        }
+      })
+      this.hipsRest.copy(this.bones.get('Hips')!.position)
     }
     this.holder.add(model)
-    this.holder.scale.setScalar(scale)
+    this.holder.scale.setScalar(this.scale)
     this.root.add(this.holder)
+  }
+
+  /** Whether this body has the clip (the racer has all; the LOD none). */
+  has(clip: ClipName): boolean {
+    return this.actions.has(clip)
+  }
+
+  /** The clip that shows now (weight over half), or null while skiing on procedural poses. */
+  get shownClip(): ClipName | null {
+    return this.clipWeight > 0.5 ? this.lastClip : null
+  }
+
+  /** Starts a clip (crossfading from the one before) or returns to procedural poses (null). */
+  play(clip: ClipName | null): void {
+    if (clip === this.clip) return
+    const fade = clip === 'proneFire' || this.clip === 'proneFire' ? 0.08 : 0.35
+    if (this.clip) this.actions.get(this.clip)?.fadeOut(fade)
+    if (clip) {
+      const action = this.actions.get(clip)
+      if (!action) return
+      action.reset().setEffectiveWeight(1).fadeIn(this.clip ? fade : 0).play()
+      this.lastClip = clip
+    }
+    this.clip = clip
+  }
+
+  /** A shot on the prone mat: the fire clip once, then back to the prone hold. */
+  fireShot(): void {
+    if (this.clip !== 'prone' && this.clip !== 'proneFire') return
+    const fire = this.actions.get('proneFire')!
+    if (this.clip === 'prone') this.actions.get('prone')!.fadeOut(0.08)
+    fire.reset().setEffectiveWeight(1).fadeIn(0.08).play()
+    this.clip = 'proneFire'
+    this.lastClip = 'proneFire'
   }
 
   /** Eases the current pose towards a target pose (rate per second; Infinity snaps). */
   pose(target: Pose, dt: number, rate = 12): void {
     const k = rate === Infinity ? 1 : 1 - Math.exp(-dt * rate)
+    const clip = this.clip
     for (const name of BONES) {
       const want = target.bones[name] ?? [0, 0, 0]
       const have = (this.current.bones[name] ??= [0, 0, 0])
       for (let i = 0; i < 3; i++) have[i] += (want[i] - have[i]) * k
     }
-    this.current.lie += (target.lie - this.current.lie) * k
-    this.current.turn += (target.turn - this.current.turn) * k
-    this.apply()
+    // A clip carries its own lying and turning.
+    this.current.lie += ((clip ? 0 : target.lie) - this.current.lie) * k
+    this.current.turn += ((clip ? 0 : target.turn) - this.current.turn) * k
+    const wk = rate === Infinity ? 1 : 1 - Math.exp(-dt * 6)
+    this.clipWeight += ((clip ? 1 : 0) - this.clipWeight) * wk
+    if (clip === 'proneFire') {
+      const action = this.actions.get('proneFire')!
+      if (action.time >= action.getClip().duration - 0.02) this.play('prone')
+    }
+    this.apply(dt)
   }
 
   private readonly euler = new Euler()
   private readonly q = new Quaternion()
 
-  private apply(): void {
+  private apply(dt: number): void {
+    const mixing = this.mixer !== null && this.clipWeight > 0.001
+    // Bones the procedural poses do not touch (fingers, shoulders, upper spine) go back to rest unless a clip moves them.
+    if (this.mixer) for (let k = 0; k < this.skeletonBones.length; k++) this.skeletonBones[k].quaternion.copy(this.skeletonRest[k])
+    if (this.mixer) this.bones.get('Hips')!.position.copy(this.hipsRest)
     for (const name of BONES) {
       const [x, y, z] = this.current.bones[name]!
       const rel = this.q.setFromEuler(this.euler.set(x, y, z, 'YXZ'))
@@ -321,21 +656,47 @@ export class Rig {
       // local = restLocal · restWorld⁻¹ · rel · restWorld  (rel applied in the body frame, about the bone's pivot)
       this.bones.get(name)!.quaternion.copy(this.restLocal.get(name)!).multiply(this.restWorldInv.get(name)!).multiply(rel).multiply(this.restWorld.get(name)!)
     }
+    if (mixing) {
+      // Blend: procedural pose → clip by the clip weight.
+      for (let k = 0; k < this.skeletonBones.length; k++) this.saved[k].copy(this.skeletonBones[k].quaternion)
+      const hips = this.bones.get('Hips')!
+      this.savedHips.copy(hips.position)
+      this.mixer!.update(dt)
+      const w = Math.min(1, this.clipWeight)
+      if (w < 0.999) {
+        for (let k = 0; k < this.skeletonBones.length; k++) this.skeletonBones[k].quaternion.slerp(this.saved[k], 1 - w)
+        hips.position.lerp(this.savedHips, 1 - w)
+      }
+      // Body-frame rotations for the gear: from the posed bones (world, relative to the holder and rest).
+      this.root.updateMatrixWorld(true)
+      const holderInv = this.holder.getWorldQuaternion(this.tmpQ).invert()
+      for (const name of BONES) {
+        const world = this.bones.get(name)!.getWorldQuaternion(this.tmpQ2)
+        this.acc.get(name)!.copy(holderInv).multiply(world).multiply(this.restWorldInv.get(name)!)
+      }
+    } else if (this.mixer) this.mixer.update(dt)
     // Lying down pivots round the hips; turning round the vertical.
     this.holder.rotation.set(this.current.lie, this.current.turn, 0, 'YXZ')
     this.holder.position.set(0, 0, 0)
     this.root.updateMatrixWorld(true)
-    const modelInv = this.tmpM.copy(this.model.matrixWorld).invert()
-    for (const side of ['L', 'R'] as const) {
-      const shin = this.at(`LowerLeg${side}`, this.tmpA).applyMatrix4(modelInv)
-      const ankle = this.tmpB.copy(this.ankle[side]).applyQuaternion(this.acc.get(`LowerLeg${side}`)!).add(shin).applyMatrix4(this.model.matrixWorld)
-      const foot = this.bones.get(`Foot${side}`)!
-      foot.position.copy(foot.parent!.worldToLocal(ankle))
+    if (this.ikFeet) {
+      const modelInv = this.tmpM.copy(this.model.matrixWorld).invert()
+      for (const side of ['L', 'R'] as const) {
+        const shin = this.at(`LowerLeg${side}`, this.tmpA).applyMatrix4(modelInv)
+        const ankle = this.tmpB.copy(this.ankle[side]).applyQuaternion(this.acc.get(`LowerLeg${side}`)!).add(shin).applyMatrix4(this.model.matrixWorld)
+        const foot = this.bones.get(`Foot${side}`)!
+        foot.position.copy(foot.parent!.worldToLocal(ankle))
+      }
+      this.root.updateMatrixWorld(true)
     }
-    this.root.updateMatrixWorld(true)
     // Ground contact: standing, the lower ankle sits just above the snow; lying, the hips rest on the mat.
     const rootY = this.root.getWorldPosition(this.tmp).y
-    if (this.current.lie < 0.6) {
+    const ground = mixing && this.clipWeight > 0.5 && this.lastClip ? CLIP_GROUND[this.lastClip] : null
+    if (ground) {
+      let low = Infinity
+      for (const b of ground.bones) low = Math.min(low, this.bones.get(b)!.getWorldPosition(this.tmpA).y)
+      this.holder.position.y = rootY + ground.lift - low
+    } else if (this.current.lie < 0.6) {
       const l = this.bones.get('FootL')!.getWorldPosition(this.tmpA).y
       const r = this.bones.get('FootR')!.getWorldPosition(this.tmpB).y
       this.holder.position.y = rootY + 0.085 - Math.min(l, r)
@@ -348,7 +709,9 @@ export class Rig {
 
   private readonly tmp = new Vector3()
   private readonly tmpM = new Matrix4()
-  /** Rest offset from each shin pivot to its ankle, in the model frame. */
+  private readonly tmpQ = new Quaternion()
+  private readonly tmpQ2 = new Quaternion()
+  /** Rest offset from each shin pivot to its ankle, in the model frame (IK feet only). */
   private readonly ankle = { L: new Vector3(), R: new Vector3() }
   private readonly tmpA = new Vector3()
   private readonly tmpB = new Vector3()
@@ -358,9 +721,18 @@ export class Rig {
     return this.bones.get(name)!.getWorldPosition(out)
   }
 
+  /** World position of a hand (the forearm's child bone). */
+  hand(side: 'L' | 'R', out = new Vector3()): Vector3 {
+    return this.bones.get(side === 'L' ? 'LowerArmL' : 'LowerArmR')!.children.find((c) => c instanceof Bone)!.getWorldPosition(out)
+  }
+
   /** World orientation of a bone's body frame (character frame turned with the bone). */
   frame(name: BoneName, out = new Quaternion()): Quaternion {
     return this.holder.getWorldQuaternion(out).multiply(this.acc.get(name)!)
+  }
+
+  set visible(on: boolean) {
+    this.root.visible = on
   }
 }
 

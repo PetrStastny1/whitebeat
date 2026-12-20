@@ -1313,6 +1313,20 @@ button {
   text-align: center;
   animation: pop var(--slow) var(--ease);
 }
+/* Landscape: the results card stands to the right, the celebrating skier to the left of it. */
+@media (orientation: landscape) {
+  .card.results {
+    left: 68%;
+  }
+}
+/* Portrait: the card in the lower part, the skier above it. */
+@media (orientation: portrait) {
+  .card.results {
+    top: auto;
+    bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+    translate: -50% 0;
+  }
+}
 @keyframes pop {
   from {
     transform: scale(0.9);

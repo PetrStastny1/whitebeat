@@ -11,10 +11,10 @@ for (const [name, viewport, dpr, touch] of [
 ] as const) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-networking', '--disable-sync', '--no-first-run'] })
   const page = await (await browser.newContext({ viewport, deviceScaleFactor: dpr, hasTouch: touch, isMobile: touch })).newPage()
-  await page.goto(`${base}?test&seed=3&lang=en&q=${q}`)
+  await page.goto(`${base}?test&seed=3&lang=en&q=${q}&notutorial`)
   await page.getByTestId('play').click()
   await page.evaluate(() => (window as any).whitebeat.autoplay('smart'))
-  await page.waitForFunction(() => (window as any).whitebeat.race().clock > 0.5, undefined, { timeout: 60000 })
+  await page.waitForFunction(() => (window as any).whitebeat.race().clock > 0.5, undefined, { timeout: 240000 })
   await page.evaluate(() => {
     const race = (window as any).whitebeat.race()
     race.racers.forEach((r: any, i: number) => {

@@ -119,6 +119,29 @@ prototype scope. "k potvrzení" = Petr should confirm before v1.
   - Captures draw only the last frames (`captureFrame(ms, draw)`), so a shot takes ~10 s on software GL.
 - **Measured:** see STATUS (budgets met on all measured views).
 
+## 2026-12-20 — Controls, range view, athletes (branch `athletes`)
+
+- **Question:** Petr played the `assets` build: "at the shooting I don't see the targets", "I didn't understand how
+  to control the skier", then "the tapping annoys me".
+- **Decisions:**
+  - **No taps while skiing.** Hold = push one stride per period at full power, release = glide; a press cannot
+    push faster than a stride. Downhill, a released skier tucks. Skill = when to push and when to save heart (the
+    red zone gives acid after 2 s, the push drops to 50 %; arrival bpm sets the sway, now steeper: (hr−90)/60).
+    Rivals ease to 75 % effort above red−5 bpm and their paces were raised (×1.565) so smart play wins ~1 in 3.
+  - **First race coach** instead of text: the race clock holds at the gun until the first hold (logic
+    `waitForHold`); ghost-hand steps; a push/glide pictogram. Most players mute sound, so everything is visual.
+  - **Scope = the whole plate,** camera still, reticle moving (not the world): the five targets are always in view
+    and a hit/miss lands visibly. Discs drawn at the 115 mm black for both postures; prone hit zone as a ring.
+  - **Athletes:** the file named kaya.fbx is a cartoon (big hat, short legs); Remy is used for everyone. His body
+    mesh has holes under the clothes, so the T-shirt and shorts are pulled in towards the bone axes (×0.78 /
+    ×0.64) to become the suit. One shared skinned geometry: meshopt quantisation folds a per-mesh scale into each
+    skin's inverse bind matrices, so the merge moves every part into the body's frame first. Clips retargeted in
+    world space (bone rotation away from T-pose) from Kaya to Remy, hips scaled by hip height.
+  - **Firs:** Poly Haven fir_sapling decimated from 157 k to ~2.3 k triangles (normal and sloppy) read as bare
+    twigs; replaced by fixed crossed cards of the spruce sprites near the track (real parallax and shadows).
+  - Textures stay WebP (no KTX2 encoder here); normals packed RG + roughness B for snow and rock.
+- **Measured:** see STATUS.
+
 ## Open (for v1)
 
 - Rival pacing is a simple effort profile; the player wins most races with good play (sim: hold+patient 2.2,

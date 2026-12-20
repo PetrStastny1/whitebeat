@@ -7,6 +7,7 @@ import { Sound } from '../game/feedback/audio.ts'
 import { loadAthlete } from '../game/render3d/athlete.ts'
 import { loadSceneTextures, upgradeSceneTextures } from '../game/render3d/assets.ts'
 import { RaceView } from '../game/render3d/view.ts'
+import { loadProps } from '../game/render3d/world.ts'
 import { loadSave, writeSave, type Save } from '../game/storage/save.ts'
 import { pickLocale, setLocale, t } from '../i18n/i18n.ts'
 import { Hud } from '../ui/hud.ts'
@@ -35,9 +36,9 @@ sound.enabled = save.sound
 
 // The HUD and the stadium's boards, bibs and screen are drawn in the bundled condensed type: load it first.
 await Promise.all([document.fonts.load('italic 800 32px "Barlow Condensed"'), document.fonts.load('600 16px "Barlow Condensed"')]).catch(() => undefined)
-const [gltf, textures] = await Promise.all([loadAthlete(import.meta.env.BASE_URL), loadSceneTextures(import.meta.env.BASE_URL)])
+const [gltf, textures, props] = await Promise.all([loadAthlete(import.meta.env.BASE_URL), loadSceneTextures(import.meta.env.BASE_URL), loadProps(import.meta.env.BASE_URL)])
 let race: Race = newRace(seedOf())
-const view = new RaceView(canvas, gltf, race.racers.length, 'high', textures)
+const view = new RaceView(canvas, gltf, race.racers.length, 'high', textures, props)
 // The full-size pictures follow in the background once the scene is up.
 const assetsReady = upgradeSceneTextures(import.meta.env.BASE_URL, textures)
 // Quality: ?q=0…3 (or high/low) pins a level for captures; otherwise start at the level this device settled on

@@ -1,7 +1,7 @@
 # Status — Whitebeat prototype
 
 - Goal: 2–3 day prototype of one sprint race on one stadium loop, with kill criteria measured (spec /home/claude/research/biatlon.md).
-- Branch: `prototype` (main has only the initial commit). Local repo, no remote, nothing pushed or deployed.
+- Branches: `prototype` → `look` → `assets` → `athletes` (main has only the initial commit). Local repo, no remote, nothing pushed or deployed.
 - Checks (2026-12-20): lint OK, typecheck OK, unit tests 16/16, build OK, e2e 2/2 on E2E_PORT 49617.
 
 ## Branch `look` (2026-12-20): the reference look
@@ -44,6 +44,47 @@
   no depth up close, stands/roofs/gantry still plain boxes, no rocky banks or snow-laden bank detail as in the
   reference, the track is wider and straighter (no curving corduroy into the stadium), sky a bit hazy above the
   panorama, the scope view is unchanged.
+
+## Branch `athletes` (2026-12-20): controls, range view, Mixamo athletes, PBR snow, rocky banks
+
+- Local branch from `assets`; nothing pushed or deployed. Petr's feedback first ("I can't see the targets",
+  "I didn't understand the controls", "the tapping annoys me"), then the graphics.
+- **Controls:** no taps at all. HOLD = push (a stride every period), RELEASE = glide (no pushes, the heart
+  recovers; tuck by itself on descents). Rivals ease off before the red zone. Sim (`npm run sim -- 80`, human thumb
+  with 0.25 s ± 0.08 reactions): smart hold/release 21–45 % wins (patient / naive shooter), podium 76–91 %; glide
+  on descents only 11–25 %; hold all the way 6–8 % (24–28 s in the red); idle never finishes in the top 5.
+- **First race coach** (save.races = 0, or `?tutorial`; `?notutorial` skips): the race waits on the line with a
+  big ghost hand holding; a one-time "release · glide" hand on the first descent; "tap on a target" over the
+  reticle in the first bout; "calm heart · steady aim" pointing at the heart dial before the range; a push/glide
+  pictogram all race. **Heart dial** (calm/race/red zones, needle, bpm, a sight icon that wobbles as much as the
+  rifle would).
+- **Range:** the view cuts into the scope 0.9 s after arriving: the whole plate (five 115 mm black discs on white,
+  numbers, lane board) fills the lens; the reticle (posts, hairs, red ring aperture, breath ring) moves over it;
+  a hit flips the disc white with a flash and a green pop ring, a miss leaves a red cross and a red row dot.
+  Prone hit zone (45 mm) shown as a grey ring in the black.
+- **Athletes:** Mixamo Remy (`npm run athletes`, tools/athletes.ts): clips retargeted from the Kaya skeleton,
+  clothes shrink-wrapped into a race suit, ~9.3 k triangles, one shared geometry, kit colours per racer in the
+  shader (navy/red/white panels, black gloves and boots, the face from the body texture, body normal map),
+  white caps, bibs, rifle on the back / in the hands, skis and poles. Procedural stride/double-pole/tuck on the
+  Mixamo skeleton; Mixamo clips for start (breathing idle), prone + prone fire, standing aim, cheer and victory.
+  Rivals beyond 30 m switch to the old low-poly LOD.
+- **Scene:** PBR snow (Poly Haven snow_02 normal/roughness/albedo detail, two scales, over the corduroy, sparkle
+  kept); rocky snow-covered banks from the Poly Haven boulder (462 triangles) with triplanar rock_face and a
+  world-up snow cap, chunked; near-track firs as fixed crossed cards (parallax, shadows).
+- **Perf** (`tools/capture/perf.ts`, software GL, stadium approach): desktop q3 114 calls / 242 k triangles; phone
+  q0 93 / 197 k, phone q3 72 / 224 k; capture views max 133 / 261 k. **Within** the budgets (desktop 150 / 400 k,
+  phone low 120 / 250 k). Game JS 1.7–1.9 ms/frame at 1× CPU. Real GPU fps unmeasured.
+- **Download:** boot ≈ 0.97 MB gzip (JS+CSS 216 kB, fonts 56 kB, lo textures 138 kB, models 563 kB gzip:
+  racer.glb 552 kB, LOD athlete.glb 421 kB, props 3 kB); hi textures 1.2 MB lazy. dist 3.2 MB.
+- Frames: `/mnt/user-data/outputs/whitebeat-athletes-1..3.jpg`, `-portrait.jpg`, `-range.jpg`,
+  `-tutorial-1..3.jpg`, `-vs-ref.jpg`. Capture: `URL_EXTRA=&notutorial node tools/capture/look.ts <url> <out> 1672
+  941 3 a1:236 a3:finish` (`EVAL="whitebeat.view.forceShoulder = true"` for the prone shot), `node
+  tools/capture/tutorial.ts <url> <out> 1672 941`.
+- Checks: lint, typecheck, unit 17/17, build, e2e 2/2 (E2E_PORT 49617).
+- Gaps vs the reference: the athlete is a male Mixamo figure with blotchy vertex-painted panels (no braid, no
+  sewn-in seams), skating not classic stride; the track is still wide and straight with faint grooves; stands,
+  roof and gantry are plain boxes; near firs are cards (the decimated fir_sapling read as bare twigs); no KTX2
+  (WebP only, no encoder here); results-screen capture shows a 0:01 time (capture jump, not the game).
 
 ## Done
 

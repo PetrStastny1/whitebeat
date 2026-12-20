@@ -10,19 +10,18 @@ import {
   WebGLRenderer,
   type Object3D,
 } from 'three'
-import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { PENALTY_METRES, RANGE } from '../logic/config.ts'
 import { FINISHED, isLap, isPenalty, isRange, player, type Race, type RaceEvent, type Racer } from '../logic/race.ts'
 import { sightOffset } from '../logic/shooting.ts'
 import { gradeAt, LAP_LENGTH } from '../logic/track.ts'
 import type { SceneTextures } from './assets.ts'
-import { AthleteKit, LOOKS, type Pose, type Rig } from './athlete.ts'
+import { AthleteKit, LOOKS, type AthleteModels, type ClipName, type Pose, type Rig } from './athlete.ts'
 import { BREATH, snowfall, Spray, WHITE } from './effects.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, penaltyPoint, trackPoint, VERT, type Pose2 } from './layout.ts'
 import { aimStanding, cheer, prone, skate, stand, tuck } from './poses.ts'
 import { Post } from './post.ts'
 import { SUN_DIR, type Quality } from './style.ts'
-import { buildWorld, RANGE_MARK, rangeWindFlags, SLOTS, type World } from './world.ts'
+import { buildWorld, RANGE_MARK, rangeWindFlags, SLOTS, type Props, type World } from './world.ts'
 
 /**
  * The race on screen: positions every racer from the logic state, poses their bodies and gear, runs the
@@ -36,11 +35,14 @@ const SCOPE_CUT = 0.9
 /** The target plate's width (metres). */
 const PLATE_WIDTH = 1.45
 const EXPOSURE = 1.0
-/** Bib offsets from the torso bone in its frame (metres): height, out to the chest, out to the back. */
-const BIB = { y: 0.11, front: 0.135, back: 0.15 }
+/** Rivals farther than this from the camera switch to the low-poly LOD body. */
+const LOD_DISTANCE = 30
 
 interface Visual {
+  /** The body shown now: the Mixamo racer near the camera, the low-poly LOD far away. */
   rig: Rig
+  hi: Rig
+  lo: Rig
   slot: number
   /** Smoothing of jumps in the logic path (lap end → mat, penalty → lap): decays to zero. */
   offset: Vector3
@@ -85,7 +87,7 @@ export class RaceView {
   /** Title screen: the camera orbits the start grid. */
   title = false
 
-  constructor(canvas: HTMLCanvasElement, gltf: GLTF, racers: number, quality: Quality, textures: SceneTextures) {
+  constructor(canvas: HTMLCanvasElement, models: AthleteModels, racers: number, quality: Quality, textures: SceneTextures, props: Props) {
     this.quality = quality
     // High: MSAA happens in the post chain's scene target; low: the canvas's own antialiasing, no post.
     this.renderer = new WebGLRenderer({ canvas, antialias: quality === 'low', powerPreference: 'high-performance' })
@@ -96,17 +98,20 @@ export class RaceView {
     this.renderer.shadowMap.type = PCFShadowMap
     this.renderer.info.autoReset = false
     this.post = quality === 'high' ? new Post() : null
-    this.world = buildWorld(quality, textures)
-    this.kit = new AthleteKit(gltf, racers)
+    this.world = buildWorld(quality, textures, props)
+    this.kit = new AthleteKit(models, racers, { map: textures.athlete, normal: textures['athlete-nor'] })
     const { group, flags } = rangeWindFlags()
     this.windFlags = flags
     this.world.scene.add(group, this.kit.equipment.group, this.spray.points, this.snow.points)
     for (let i = 0; i < racers; i++) {
-      const rig = this.kit.rig(LOOKS[i % LOOKS.length], i)
-      this.world.scene.add(rig.root)
-      this.kit.equipment.hats.setColorAt(i, new Color(LOOKS[i % LOOKS.length].hat))
+      const hi = this.kit.rig(LOOKS[i % LOOKS.length], i, 'racer')
+      const lo = this.kit.rig(LOOKS[i % LOOKS.length], i, 'lod')
+      lo.visible = false
+      this.world.scene.add(hi.root, lo.root)
+      // The reference look: white race caps for everyone.
+      this.kit.equipment.hats.setColorAt(i, new Color('#ffffff'))
       this.bibs.push(-1)
-      this.visuals.push({ rig, slot: i % SLOTS, offset: new Vector3(), last: null, yaw: 0, side: 0, lastStride: 0, stage: 0, breath: i * 0.37, flips: [-1, -1, -1, -1, -1] })
+      this.visuals.push({ rig: hi, hi, lo, slot: i % SLOTS, offset: new Vector3(), last: null, yaw: 0, side: 0, lastStride: 0, stage: 0, breath: i * 0.37, flips: [-1, -1, -1, -1, -1] })
     }
   }
 
@@ -150,6 +155,7 @@ export class RaceView {
           this.spray.emit(at, new Vector3(0, 1.2, -0.4), e.racer === 0 ? 16 : 5, 1.1, 0.08, 0.9, WHITE, 3)
         }
         if (e.racer === 0) this.kick = 0.16
+        visual.rig.fireShot()
       } else if (e.type === 'clean' && e.racer === 0) {
         const t = this.targetWorld(this.visuals[0].slot, 2)
         for (const c of ['#f2b705', '#e2384b', '#ffffff', '#2f6fe0']) this.spray.emit(t, new Vector3(0, 2.2, -1), 10, 2.6, 0.05, 1.3, new Color(c), 2)
@@ -227,10 +233,20 @@ export class RaceView {
       v.last = pos.clone()
       const turn = ((p.yaw - v.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI
       v.yaw += turn * (1 - Math.exp(-dt * 9))
+      // Near: the Mixamo racer; far rivals: the low-poly body (the player always near).
+      const want = r.player || pos.distanceTo(this.camPos) < LOD_DISTANCE ? v.hi : v.lo
+      let snap = false
+      if (want !== v.rig) {
+        v.rig.visible = false
+        v.rig = want
+        v.rig.visible = true
+        snap = true
+      }
       v.rig.root.position.copy(pos)
       v.rig.root.rotation.y = Math.PI / 2 - v.yaw
       v.breath += dt * (r.motion.hr / 60) * 0.5
-      v.rig.pose(this.poseOf(r, v, race), dt, isRange(r.stage) ? 7 : 14)
+      v.rig.play(this.clipOf(r, race, v.rig))
+      v.rig.pose(this.poseOf(r, v, race), dt, snap ? Infinity : isRange(r.stage) ? 7 : 14)
       this.gear(r, v, i, race)
       // Rivals: a puff of snow on each stride; everyone: breath clouds in the cold air.
       if (!r.player && isLap(r.stage) && !r.motion.tuck) {
@@ -278,6 +294,25 @@ export class RaceView {
     this.world.wind.value = wind
     // Range wind flags stream with the wind (shots drift to the shooter's right, world -x, when it is positive) and hang in a calm.
     for (const f of this.windFlags) f.rotation.set(0, (wind >= 0 ? Math.PI : 0) + Math.sin(this.time * 3 + f.position.z) * 0.15, wind === 0 ? -1.3 : -0.25 + 0.15 * Math.min(2, Math.abs(wind)), 'YXZ')
+  }
+
+  /** The Mixamo clip for a racer's moment (start line, the mat, the finish), or null for procedural skiing. */
+  private clipOf(r: Racer, race: Race, rig: Rig): ClipName | null {
+    if (rig.kind !== 'racer') return null
+    let clip: ClipName | null = null
+    if (race.clock < 0 || race.control.waiting) clip = 'idle'
+    else if (r.stage === FINISHED) {
+      const ahead = race.racers.filter((o) => o.finishTime !== null && (o.finishTime ?? 0) < (r.finishTime ?? 0)).length
+      const since = race.clock - (r.finishTime ?? race.clock)
+      clip = r.player && ahead < 3 ? (since < 8 ? 'cheer' : 'victory') : since > 1.5 ? 'idle' : null
+    } else if (isRange(r.stage)) {
+      const visit = r.range!
+      if (visit.step === 'setup' || visit.step === 'shoot') {
+        if (visit.bout.posture === 'standing') clip = 'aim'
+        else clip = rig.clip === 'proneFire' ? 'proneFire' : 'prone'
+      }
+    }
+    return clip
   }
 
   private poseOf(r: Racer, v: Visual, race: Race): Pose {
@@ -353,34 +388,48 @@ export class RaceView {
       const len = dir.length()
       eq.set(eq.poles, i * 2 + k, tip, this.qb.setFromUnitVectors(UP, dir.normalize()), new Vector3(1, len, 1))
     }
-    // Rifle: on the back while skiing, at the shoulder on the mat.
-    if (onMat) {
+    // Rifle: in the hands when a shooting clip shows (grip at the right hand, pointing past the left); at the
+    // shoulder on the mat for the low-poly body; on the back while skiing.
+    const held = rig.shownClip === 'prone' || rig.shownClip === 'proneFire' || rig.shownClip === 'aim'
+    if (held) {
+      const right = rig.hand('R', this.tmpA)
+      const left = rig.hand('L', this.tmpB)
+      const along = left.clone().sub(right).normalize()
+      const q = new Quaternion().setFromUnitVectors(new Vector3(0, 0, 1), along)
+      // Keep the rifle upright about its barrel (its +y towards world up).
+      const up = new Vector3(0, 1, 0).applyQuaternion(q)
+      const want = UP.clone().sub(along.clone().multiplyScalar(UP.dot(along))).normalize()
+      const roll = Math.atan2(along.dot(up.clone().cross(want)), up.dot(want))
+      q.premultiply(new Quaternion().setFromAxisAngle(along, roll))
+      eq.set(eq.rifles, i, right.clone().addScaledVector(along, 0.06).add(new Vector3(0, -0.02, 0)), q, this.s1)
+    } else if (onMat) {
       const local = lying ? new Vector3(-0.12, 0.4, 1.5) : new Vector3(-0.11, 1.47, 0.27)
       const at = local.applyQuaternion(heading).add(root)
       eq.set(eq.rifles, i, at, this.qb.copy(heading).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), lying ? -0.05 : -0.02)), this.s1)
     } else {
       const torso = rig.at('Torso', this.tmpA)
       const frame = rig.frame('Torso', this.qb)
-      const back = new Vector3(-0.06, 0.1, -0.2).applyQuaternion(frame)
+      const back = new Vector3(-0.06, rig.kind === 'racer' ? 0.02 : 0.1, -0.2).applyQuaternion(frame)
       // Muzzle up over the right shoulder, stock down by the left hip; the action faces out.
       const tilt = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -0.3).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2)).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI))
       eq.set(eq.rifles, i, torso.add(back), frame.multiply(tilt), this.s1)
     }
     // Hat and goggles on the head.
+    const fit = rig.fit
     const head = rig.at('Head', this.tmpA)
     const hf = rig.frame('Head', this.qb)
-    eq.set(eq.hats, i, head.clone().add(new Vector3(0, this.kit.headTop - 0.09, -0.005).applyQuaternion(hf)), hf, this.s1)
-    eq.set(eq.goggles, i, head.add(new Vector3(0, this.kit.headTop - 0.165, 0).applyQuaternion(hf)), hf, this.s1)
+    eq.set(eq.hats, i, head.clone().add(new Vector3(0, fit.headTop - 0.09, -0.005).applyQuaternion(hf)), hf, this.s1)
+    eq.set(eq.goggles, i, head.add(new Vector3(0, fit.headTop - 0.165, 0).applyQuaternion(hf)), hf, this.s1)
     // Bibs on the chest and the back, following the torso.
     const chest = rig.at('Torso', this.tmpA)
     const tf = rig.frame('Torso', this.qb)
     const flip = this.qc.copy(tf).multiply(new Quaternion().setFromAxisAngle(UP, Math.PI))
-    eq.set(eq.bibs, i * 2, chest.clone().add(new Vector3(0, BIB.y, BIB.front).applyQuaternion(tf)), tf, this.s1)
-    eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, BIB.y, -BIB.back).applyQuaternion(tf)), flip, this.s1)
+    eq.set(eq.bibs, i * 2, chest.clone().add(new Vector3(0, fit.bib.y, fit.bib.front).applyQuaternion(tf)), tf, this.s1)
+    eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, fit.bib.y, -fit.bib.back).applyQuaternion(tf)), flip, this.s1)
   }
 
   private palm(rig: Rig, side: 'L' | 'R', out: Vector3): Vector3 {
-    return rig.bones.get(side === 'L' ? 'LowerArmL' : 'LowerArmR')!.children[0].getWorldPosition(out)
+    return rig.hand(side, out)
   }
 
   private readonly m = new Matrix4()
@@ -445,14 +494,15 @@ export class RaceView {
       look = root.clone().addScaledVector(fwd, 7).add(new Vector3(0, 0.4, 0))
       rate = 3
     } else if (me.stage === FINISHED) {
-      pos = root.clone().addScaledVector(fwd, 5).addScaledVector(right, -1.2).add(new Vector3(0, 2.1, 0))
-      look = root.clone().add(new Vector3(0, 1.1, 0))
+      // Results: the skier celebrating, framed off-centre so the results card sits beside them.
+      pos = root.clone().addScaledVector(fwd, 4.2).addScaledVector(right, -0.6).add(new Vector3(0, 1.5, 0))
+      look = root.clone().addScaledVector(right, portrait ? 0 : -1.5).add(new Vector3(0, portrait ? 1.6 : 1.05, 0))
       rate = 4
     } else if (visit && (visit.step === 'setup' || visit.step === 'shoot' || (visit.step === 'approach' && visit.timer < RANGE.approach - SCOPE_CUT))) {
       // On the mat: straight into the target view (a cut, so the five targets are up within a second).
       const proneBout = visit.bout.posture === 'prone'
-      pos = root.clone().add(proneBout ? new Vector3(1.5, 1.25, -2.4) : new Vector3(1.3, 1.9, -2.6))
-      look = root.clone().add(proneBout ? new Vector3(-0.3, 0.5, 6) : new Vector3(-0.3, 1.3, 6))
+      pos = root.clone().add(proneBout ? new Vector3(1.25, 0.95, -1.5) : new Vector3(1.2, 1.8, -2.2))
+      look = root.clone().add(proneBout ? new Vector3(-0.4, 0.35, 5) : new Vector3(-0.3, 1.3, 6))
       fov = portrait ? 58 : 44
       scopeWant = 1
       rate = 5
@@ -465,16 +515,16 @@ export class RaceView {
     } else {
       // Close behind and a little above the skier, the course running on ahead (the reference frame).
       const speed = me.motion.v
-      const back = portrait ? 3.9 : 2.25
-      const up = portrait ? 2.1 : 1.5
+      const back = portrait ? 3.6 : 2.05
+      const up = portrait ? 1.95 : 1.3
       // Look along the track a few metres ahead, so curves open up in front of the skier.
       const ahead = isLap(me.stage) ? trackPoint(me.s + 9, 0) : null
       // Portrait is narrow: look mostly along the skier's own heading so the skier stays centred.
       const straight = root.clone().addScaledVector(fwd, 9)
       const aim = ahead ? new Vector3(ahead.x, ahead.y, ahead.z).lerp(straight, portrait ? 0.75 : 0) : straight
       pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : 0.55).add(new Vector3(0, up, 0))
-      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.75, 0))
-      fov = (portrait ? 62 : 50) + Math.max(0, speed - 8) * 1.2
+      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.55, 0))
+      fov = (portrait ? 62 : 56) + Math.max(0, speed - 8) * 1.2
       rate = 8
     }
     const k = 1 - Math.exp(-dt * rate)
@@ -538,6 +588,14 @@ export class RaceView {
   shotScreen(target: number, x: number, y: number): Projected {
     const t = this.targetWorld(this.visuals[0].slot, target)
     return this.toScreen(new Vector3(t.x - x, t.y + y, t.z))
+  }
+
+  /** Captures after a logic fast-forward: drop the glide-in smoothing so everyone stands where the logic puts them. */
+  snapVisuals(): void {
+    for (const v of this.visuals) {
+      v.offset.set(0, 0, 0)
+      v.last = null
+    }
   }
 
   /** Captures: hold the over-the-shoulder view on the mat instead of the scope. */

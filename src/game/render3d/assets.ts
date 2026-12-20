@@ -1,12 +1,16 @@
-import { LinearMipmapLinearFilter, SRGBColorSpace, Texture } from 'three'
+import { LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture } from 'three'
 
 /**
  * The processed picture assets (public/assets/, made by tools/assets.py from the owner's AI-generated sources).
- * Each comes in two sizes: the small `-lo` file is loaded before the race view is built (≈ 110 kB for all),
+ * Each comes in two sizes: the small `-lo` file is loaded before the race view is built (≈ 170 kB for all),
  * the full one is fetched afterwards and swapped into the same Texture, so the first frame is not held up.
  */
 
-export const ASSET_NAMES = ['mountains', 'treeline', 'spruces', 'crowd', 'banners'] as const
+export const ASSET_NAMES = ['mountains', 'treeline', 'spruces', 'crowd', 'banners', 'athlete', 'athlete-nor', 'snow', 'snow-nor', 'rock', 'rock-nor'] as const
+/** Data maps (normals, roughness): no colour conversion. */
+const LINEAR = new Set<string>(['athlete-nor', 'snow-nor', 'rock-nor'])
+/** Tiling surfaces. */
+const TILED = new Set<string>(['snow', 'snow-nor', 'rock', 'rock-nor'])
 export type AssetName = (typeof ASSET_NAMES)[number]
 export type SceneTextures = Record<AssetName, Texture>
 
@@ -26,7 +30,8 @@ export async function loadSceneTextures(base: string): Promise<SceneTextures> {
   await Promise.all(
     ASSET_NAMES.map(async (name) => {
       const t = new Texture(await image(`${base}assets/${name}-lo.webp`))
-      t.colorSpace = SRGBColorSpace
+      t.colorSpace = LINEAR.has(name) ? NoColorSpace : SRGBColorSpace
+      if (TILED.has(name)) t.wrapS = t.wrapT = RepeatWrapping
       t.minFilter = LinearMipmapLinearFilter
       t.anisotropy = 8
       t.needsUpdate = true
