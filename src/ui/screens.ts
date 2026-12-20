@@ -95,6 +95,7 @@ export function showSettings(root: HTMLElement, save: Save, actions: SettingsAct
           ${slider('set-music', t('settings.music'), save.music, !save.sound)}
           ${slider('set-effects', t('settings.effects'), save.effects, !save.sound)}
           ${segments('set-graphics', t('settings.graphics'), GRAPHICS.map((g) => [g, t(`settings.graphics.${g}`)]), save.graphics)}
+          ${segments('set-controls', t('settings.controls'), [['swipe', t('settings.controls.swipe')], ['joystick', t('settings.controls.joystick')]], save.controls)}
           ${segments('set-lang', t('settings.language'), [['cs', 'Čeština'], ['en', 'English']], locale())}
           ${canVibrate ? toggle('set-vibration', t('settings.vibration'), save.vibration) : ''}
           ${toggle('set-hints', t('settings.hints'), save.hints)}
@@ -123,6 +124,12 @@ export function showSettings(root: HTMLElement, save: Save, actions: SettingsAct
     b.addEventListener('click', () => {
       root.querySelectorAll('[data-testid^="set-graphics-"]').forEach((o) => o.setAttribute('aria-checked', String(o === b)))
       actions.change({ graphics: b.dataset.value as GraphicsSetting })
+    }),
+  )
+  root.querySelectorAll<HTMLButtonElement>('[data-testid^="set-controls-"]').forEach((b) =>
+    b.addEventListener('click', () => {
+      root.querySelectorAll('[data-testid^="set-controls-"]').forEach((o) => o.setAttribute('aria-checked', String(o === b)))
+      actions.change({ controls: b.dataset.value as 'swipe' | 'joystick' })
     }),
   )
   root.querySelectorAll<HTMLButtonElement>('[data-testid^="set-lang-"]').forEach((b) => b.addEventListener('click', () => actions.change({ locale: b.dataset.value as Locale })))

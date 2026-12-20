@@ -16,13 +16,21 @@ export const LANE_WIDTH = 1.5
 export const LANE_SHIFT = 0.32
 
 /**
- * Skiing is one gesture: HOLD = push (one stride per period, at full power), RELEASE = glide (no pushes, the
- * heart recovers; on a descent the skier tucks). No taps: the skill is when to push and when to save heart.
- * Stride period on the flat; shorter uphill, longer downhill.
+ * Skiing runs by itself: the skier keeps a sustainable pace that follows the terrain (shorter strides uphill,
+ * a tuck downhill). The player steers across the track (the line: overtaking, drafting, the inside of curves)
+ * and holds SPRINT for more pace, paid in energy and heart rate. Stride period on the flat; shorter uphill,
+ * longer downhill.
  */
 export const STRIDE = { flat: 0.66, uphill: 0.54, downhill: 0.8 } as const
-/** Push power while held. */
-export const PUSH = 1
+/** Effort: the cruise the skier holds alone, and the effort at full sprint. */
+export const PACE = { cruise: 0.69, sprint: 1.21, tau: 0.55, empty: 0.72 } as const
+/** Energy 0 … 1: a full sprint empties it in `drain` seconds on the flat (faster uphill), cruising refills it;
+ * running it dry means no sprint and a slower cruise (PACE.empty) until it is back at `recover`. */
+export const ENERGY = { drain: 9, climbDrain: 2.2, regen: 0.03, tuckRegen: 0.07, rangeRegen: 0.12, low: 0.02, recover: 0.4 } as const
+/** Steering: lateral range of the line (groove units, ±), and the rate of a full stick or key. */
+export const STEER = { max: 1.35, rate: 2.4 } as const
+/** Contact: closer than this behind someone on the same line blocks you (a bump costs a little speed). */
+export const BLOCK = { gap: 1.25, width: 0.62, bump: 0.96 } as const
 
 /**
  * Speed model (arcade, readable): the skier's effort is a leaky average of push quality (1 = perfect every

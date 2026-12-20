@@ -3,10 +3,10 @@ import { test } from 'node:test'
 import { newThumb, thumbInput } from './bot.ts'
 import { COUNTDOWN, HEART, PENALTY_METRES, STEP } from './config.ts'
 import { FINISHED, NO_INPUT, gapToNext, newRace, placeOf, player, result, stepRace, type Input, type Race } from './race.ts'
-import { gradeAt, heightAt, LAP_LENGTH, planAt, SECTIONS } from './track.ts'
+import { curvatureAt, gradeAt, heightAt, LAP_LENGTH, planAt, SECTIONS } from './track.ts'
 
-const press: Input = { ...NO_INPUT, down: true, pressed: true }
 const hold: Input = { ...NO_INPUT, down: true }
+const sprintIn: Input = { ...NO_INPUT, sprint: 1 }
 
 function run(race: Race, seconds: number, input: (r: Race) => Input = () => NO_INPUT): void {
   for (let i = 0; i < Math.round(seconds / STEP); i++) {
@@ -35,46 +35,71 @@ test('the countdown holds everyone on the line, then the gun goes', () => {
   assert.ok(player(race).s > start)
 })
 
-test('no input still moves the skier at recovery pace and the heart settles', () => {
+test('the skier runs by itself at the cruise pace, tucks on a descent, and the heart settles below the red', () => {
   const race = newRace(1)
   run(race, COUNTDOWN + 12)
   const me = player(race)
-  assert.ok(me.motion.v > 2.5, `v ${me.motion.v}`)
-  assert.ok(me.motion.hr < HEART.start)
-})
-
-test('holding pushes once per stride at once; releasing glides with no pushes and tucks on a descent', () => {
-  const race = newRace(1)
-  run(race, COUNTDOWN + 0.01)
-  stepRace(race, press, STEP)
-  assert.ok(race.events.some((e) => e.type === 'push'))
-  race.events.length = 0
-  run(race, 4, () => hold)
-  assert.ok(race.control.pushes >= 6 && race.control.pushes <= 8, `pushes ${race.control.pushes}`)
-  const pushes = race.control.pushes
-  run(race, 2)
-  assert.equal(race.control.pushes, pushes)
-  const me = player(race)
+  assert.ok(me.motion.v > 4, `v ${me.motion.v}`)
+  assert.ok(me.motion.hr < HEART.red)
   me.s = 140
   run(race, 0.2)
   assert.equal(me.motion.tuck, true)
-  run(race, 0.2, () => hold)
-  assert.equal(me.motion.tuck, false)
 })
 
-test('tapping is no faster than holding: a push needs a full stride', () => {
-  const pushes = (input: (i: number) => Input) => {
-    const race = newRace(1)
+test('sprint is faster but spends energy; running it dry leaves a slower cruise until it recovers', () => {
+  const at = (input: Input, seconds: number) => {
+    const race = newRace(1, { rivals: 0 })
     run(race, COUNTDOWN + 0.01)
-    for (let i = 0; i < 60 * 6; i++) stepRace(race, input(i), STEP)
-    return race.control.pushes
+    player(race).s = 0
+    run(race, seconds, () => input)
+    return race
   }
-  const held = pushes(() => hold)
-  const mashed = pushes((i) => (i % 6 === 0 ? press : i % 6 < 3 ? hold : NO_INPUT))
-  assert.ok(mashed <= held, `${mashed} vs ${held}`)
+  const cruise = at(NO_INPUT, 6)
+  const sprint = at(sprintIn, 6)
+  assert.ok(player(sprint).s > player(cruise).s + 3, `${player(sprint).s} vs ${player(cruise).s}`)
+  assert.ok(sprint.control.energy < 0.6 && cruise.control.energy === 1)
+  const dry = at(sprintIn, 11)
+  assert.equal(dry.control.exhausted, true)
+  assert.equal(dry.control.sprint, 0)
 })
 
-test('the first race waits on the line until the player holds', () => {
+test('steering moves the line; a rival on your line blocks you, going round them does not', () => {
+  const race = newRace(1, { rivals: 1 })
+  run(race, COUNTDOWN + 0.01)
+  const [me, rival] = race.racers
+  me.s = 10
+  rival.s = 11
+  me.motion.lane = me.motion.laneX = race.control.laneTarget = 0
+  rival.motion.lane = rival.motion.laneX = 0
+  rival.motion.v = 3
+  me.motion.v = 6
+  stepRace(race, sprintIn, STEP)
+  assert.equal(race.control.blocked, true)
+  assert.ok(me.motion.v <= 3.0001)
+  run(race, 1, () => ({ ...NO_INPUT, steer: 1 }))
+  assert.ok(race.control.laneTarget > 0.9, `line ${race.control.laneTarget}`)
+  run(race, 0.6)
+  assert.equal(race.control.blocked, false)
+})
+
+test('the inside of a curve is shorter', () => {
+  const along = (line: number) => {
+    const race = newRace(1, { rivals: 0 })
+    run(race, COUNTDOWN + 0.01)
+    const me = player(race)
+    me.s = 150
+    me.motion.v = 6
+    race.control.laneTarget = me.motion.lane = me.motion.laneX = line
+    run(race, 3)
+    return me.s
+  }
+  const k = curvatureAt(160)
+  const inside = along(Math.sign(k) * 1.3)
+  const outside = along(-Math.sign(k) * 1.3)
+  assert.ok(inside > outside, `${inside} vs ${outside}`)
+})
+
+test('the first race waits on the line until the player touches', () => {
   const race = newRace(1, { waitForHold: true })
   run(race, COUNTDOWN + 2)
   assert.equal(race.clock, 0)
@@ -83,29 +108,28 @@ test('the first race waits on the line until the player holds', () => {
   assert.ok(race.clock > 0.9 && player(race).s > -10)
 })
 
-test('managing the heart beats holding all the way; holding beats idling; holding all the way runs into the red', () => {
-  const finish = (style: 'smart' | 'hold' | 'idle') => {
+test('reading the race beats cruising and sprinting all the way; sprinting all the way runs dry', () => {
+  const finish = (style: 'smart' | 'cruise' | 'sprinter') => {
     let total = 0
-    let peak = 0
+    let dry = 0
     for (const seed of [3, 4, 5, 6]) {
       const race = newRace(seed)
-      const thumb = newThumb(style, 'naive', seed)
+      const thumb = newThumb(style, 'patient', seed)
       for (let i = 0; i < 60 * 400 && !race.done; i++) {
         stepRace(race, thumbInput(thumb, race), STEP)
         race.events.length = 0
-        peak = Math.max(peak, player(race).motion.hr)
+        if (race.control.exhausted) dry++
       }
       total += player(race).finishTime ?? Infinity
     }
-    return { time: total / 4, peak }
+    return { time: total / 4, dry }
   }
   const smart = finish('smart')
-  const held = finish('hold')
-  const idle = finish('idle')
-  assert.ok(smart.time < held.time, `${smart.time} vs ${held.time}`)
-  assert.ok(held.time < idle.time)
-  assert.ok(held.peak >= HEART.red)
-  assert.ok(smart.peak < HEART.red + 4)
+  const cruise = finish('cruise')
+  const sprinter = finish('sprinter')
+  assert.ok(smart.time < sprinter.time, `${smart.time} vs ${sprinter.time}`)
+  assert.ok(smart.time < cruise.time)
+  assert.ok(sprinter.dry > smart.dry)
 })
 
 test('a lap ends at the range; misses send the skier round the penalty loop; three laps finish the race', () => {

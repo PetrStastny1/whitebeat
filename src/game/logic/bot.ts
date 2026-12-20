@@ -1,46 +1,49 @@
 import { RANGE } from './config.ts'
-import { isLap, isRange, nearestAhead, occupiedBeside, player, type Input, type Race } from './race.ts'
+import { isLap, isRange, nearestAhead, NO_INPUT, occupiedBeside, player, type Input, type Race } from './race.ts'
 import { seeded, type Rng } from './rng.ts'
-import { gradeAt, LAP_LENGTH } from './track.ts'
+import { curvatureAt, gradeAt, LAP_LENGTH } from './track.ts'
 
 /**
- * A human-like one-thumb player for the kill-criteria simulation and the capture video. It sees what the HUD
- * shows (the slope, the heart gauge, the range marker, the sight) and acts with a person's limits: every
- * decision to hold or release lands after a reaction delay (~0.25 s ± 0.08), thresholds wobble.
+ * A human-like player for the kill-criteria simulation and the captures. It sees what the HUD shows (the slope,
+ * the energy and heart, the rivals ahead, the range marker, the sight) and acts with a person's limits: decisions
+ * land after a reaction delay (~0.25 s ± 0.08) and its steering drifts a little.
  *
- * Skiing styles (skiing is hold = push, release = glide):
- * - smart: releases on descents (tuck), eases off when the heart nears the red and holds again once it has come
- *   down, glides the last metres into the range to arrive calmer, holds through the final sprint;
- * - glide: holds everywhere except descents;
- * - hold: the finger never lifts (pushes on descents too, runs the heart into the red);
- * - idle: no input.
+ * Skiing styles (the skier runs by itself; the player steers and sprints):
+ * - smart: steers round whoever blocks it, tucks in behind a rival to draft, takes the inside of curves, sprints
+ *   on climbs while energy and heart allow, eases off before the range, empties the tank on the last stretch;
+ * - cruise: steers round blockers, never sprints;
+ * - sprinter: steers round blockers, sprints all the time (energy and heart run out);
+ * - idle: no input at all (stuck behind whoever is in front).
  * Shooting styles: naive (tap as soon as the rifle settles) and patient (hold the breath, correct the wind,
  * release in the quiet gap after a heartbeat).
  */
 
-export type SkiStyle = 'smart' | 'glide' | 'hold' | 'idle'
+export type SkiStyle = 'smart' | 'cruise' | 'sprinter' | 'idle'
 export type ShootStyle = 'naive' | 'patient'
 
 export interface Thumb {
   ski: SkiStyle
   shoot: ShootStyle
   rng: Rng
-  /** Clock time of the next planned press and release (seconds since the gun), or null. */
+  /** Clock time of the next planned press and release on the range (seconds since the gun), or null. */
   pressAt: number | null
   releaseAt: number | null
   down: boolean
   /** For the patient shooter: the wind correction still to drag, in pixels. */
   dragLeft: number
   dragTarget: number
-  nextSwipe: number
   /** Reaction delay SD in seconds. */
   sd: number
-  /** Smart skier: easing off for the heart until it is back below the low mark. */
-  easing: boolean
+  /** The line it decided on, when it decides next, and its sprint decision (applied after the reaction delay). */
+  line: number
+  nextLook: number
+  sprint: number
+  sprintWant: number
+  sprintAt: number
 }
 
 export function newThumb(ski: SkiStyle, shoot: ShootStyle, seed = 7, sd = 0.08): Thumb {
-  return { ski, shoot, rng: seeded(seed), pressAt: null, releaseAt: null, down: false, dragLeft: 0, dragTarget: 0, nextSwipe: 0, sd, easing: false }
+  return { ski, shoot, rng: seeded(seed), pressAt: null, releaseAt: null, down: false, dragLeft: 0, dragTarget: 0, sd, line: 0, nextLook: 0, sprint: 0, sprintWant: 0, sprintAt: 0 }
 }
 
 function gauss(rng: Rng): number {
@@ -48,87 +51,83 @@ function gauss(rng: Rng): number {
 }
 
 const TAP = 0.09
+/** Smart skier: sprint on climbs only with this much energy and below this heart rate; stop this far before the range. */
+export const SMART = { energy: 0.3, hr: 172, rangeEase: 45, finish: 70 } as const
 
-/** The thumb's input for this step. */
+/** The player's input for this step. */
 export function thumbInput(t: Thumb, race: Race): Input {
   const me = player(race)
   const now = race.clock
   const wasDown = t.down
-  let aimDx = 0
-  if (race.clock < 0) return idle(t)
+  if (race.clock < 0) {
+    t.down = false
+    return { ...NO_INPUT, released: wasDown }
+  }
   if (race.control.waiting) {
     t.down = true
-    return { down: true, pressed: !wasDown, released: false, swipe: 0, aimDx: 0, aimDy: 0 }
+    return { ...NO_INPUT, down: true, pressed: !wasDown }
   }
-  if (isRange(me.stage)) aimDx = shootPlan(t, race, now)
-  else skiPlan(t, race, now)
-  // Execute planned press / release.
-  if (t.pressAt !== null && now >= t.pressAt) {
-    t.down = true
-    t.pressAt = null
+  if (isRange(me.stage)) {
+    const aimDx = shootPlan(t, race, now)
+    if (t.pressAt !== null && now >= t.pressAt) {
+      t.down = true
+      t.pressAt = null
+    }
+    if (t.releaseAt !== null && now >= t.releaseAt && t.down) {
+      t.down = false
+      t.releaseAt = null
+    }
+    return { ...NO_INPUT, down: t.down, pressed: t.down && !wasDown, released: !t.down && wasDown, aimDx }
   }
-  if (t.releaseAt !== null && now >= t.releaseAt && t.down) {
-    t.down = false
-    t.releaseAt = null
-  }
-  return { down: t.down, pressed: t.down && !wasDown, released: !t.down && wasDown, swipe: overtake(t, race, now), aimDx, aimDy: 0 }
-}
-
-/** Held up in the groove: swipe into a free one (at most every 0.8 s, like a person reacting). */
-function overtake(t: Thumb, race: Race, now: number): -1 | 0 | 1 {
-  const me = player(race)
-  const m = me.motion
-  if (t.ski === 'idle' || !isLap(me.stage) || m.lane !== m.laneX || now < t.nextSwipe) return 0
-  const ahead = nearestAhead(race, me, m.lane)
-  if (!ahead || ahead.gap > 3.2 || ahead.racer.motion.v > m.v + 0.5) return 0
-  for (const dir of t.rng() < 0.5 ? ([-1, 1] as const) : ([1, -1] as const)) {
-    const lane = m.lane + dir
-    if (lane < -1 || lane > 1 || occupiedBeside(race, me, lane)) continue
-    if ((nearestAhead(race, me, lane)?.gap ?? 99) < 3.5) continue
-    t.nextSwipe = now + 0.8
-    return dir
-  }
-  return 0
-}
-
-function idle(t: Thumb): Input {
-  const wasDown = t.down
   t.down = false
-  return { down: false, pressed: false, released: wasDown, swipe: 0, aimDx: 0, aimDy: 0 }
+  if (t.ski === 'idle') return { ...NO_INPUT, released: wasDown }
+  skiPlan(t, race, now)
+  // Steer towards the chosen line at a stick's rate, with a little drift.
+  const err = t.line - race.control.laneTarget
+  const steer = Math.abs(err) < 0.05 ? 0 : Math.max(-1, Math.min(1, err * 3 + gauss(t.rng) * 0.05))
+  return { ...NO_INPUT, released: wasDown, steer, sprint: t.sprint }
 }
 
-/** Smart skier's heart marks: ease off above HIGH, push again below LOW. */
-export const SMART = { high: 177, low: 168, rangeGlide: 26, sprint: 70 } as const
-
+/** Picks a line (a few times a second) and a sprint level, like a person reading the race. */
 function skiPlan(t: Thumb, race: Race, now: number): void {
   const me = player(race)
-  const grade = me.stage === 2 || me.stage === 5 ? 0 : gradeAt(me.s)
-  const descent = grade < -0.025
-  let want: boolean
-  if (t.ski === 'idle') want = false
-  else if (t.ski === 'hold') want = true
-  else if (t.ski === 'glide') want = !descent
-  else {
-    const hr = me.motion.hr
-    if (hr > SMART.high) t.easing = true
-    else if (hr < SMART.low) t.easing = false
-    const intoRange = (me.stage === 0 || me.stage === 3) && me.s > LAP_LENGTH - SMART.rangeGlide
-    const sprint = me.stage === 6 && me.s > LAP_LENGTH - SMART.sprint
-    want = sprint ? !descent : !descent && !t.easing && !intoRange
+  const c = race.control
+  const m = me.motion
+  if (now >= t.nextLook) {
+    t.nextLook = now + 0.25 + t.rng() * 0.15
+    let line = t.line
+    if (isLap(me.stage)) {
+      const ahead = nearestAhead(race, me, m.laneX)
+      const blocked = ahead && ahead.gap < 3.5 && ahead.racer.motion.v <= m.v + 0.3
+      if (blocked) {
+        // Round them: the free side with the most room.
+        const options = [ahead.racer.motion.laneX - 0.9, ahead.racer.motion.laneX + 0.9].filter((l) => Math.abs(l) <= 1.3 && !occupiedBeside(race, me, l))
+        if (options.length) line = options.sort((a, b) => Math.abs(a - m.laneX) - Math.abs(b - m.laneX))[0]
+      } else if (t.ski === 'smart') {
+        const draftable = race.racers.find((o) => o !== me && o.stage === me.stage && o.s - me.s > 1.6 && o.s - me.s < 8 && o.motion.v > m.v - 0.6)
+        const k = curvatureAt(me.s + 6)
+        if (draftable) line = draftable.motion.laneX
+        else if (Math.abs(k) > 0.01) line = Math.sign(k) * 1.2
+        else line = m.laneX
+      }
+    } else line = 0
+    t.line = Math.max(-1.35, Math.min(1.35, line))
+    // Sprint decision.
+    let want = 0
+    if (t.ski === 'sprinter') want = 1
+    else if (t.ski === 'smart' && isLap(me.stage)) {
+      const grade = gradeAt(me.s)
+      const intoRange = (me.stage === 0 || me.stage === 3) && me.s > LAP_LENGTH - SMART.rangeEase
+      const finish = me.stage === 6 && me.s > LAP_LENGTH - SMART.finish
+      if (finish) want = 1
+      else if (!intoRange && grade > 0.02 && c.energy > SMART.energy && m.hr < SMART.hr) want = 1
+    }
+    if (want !== t.sprintWant) {
+      t.sprintWant = want
+      t.sprintAt = now + Math.max(0.1, 0.25 + gauss(t.rng) * t.sd)
+    }
   }
-  // Act on a change after a human reaction delay.
-  if (want && !t.down && t.pressAt === null) {
-    t.pressAt = now + reaction(t)
-    t.releaseAt = null
-  } else if (!want && t.down && t.releaseAt === null) {
-    t.releaseAt = now + reaction(t)
-    t.pressAt = null
-  } else if (want && t.down) t.releaseAt = null
-  else if (!want && !t.down) t.pressAt = null
-}
-
-function reaction(t: Thumb): number {
-  return Math.max(0.1, 0.25 + gauss(t.rng) * t.sd)
+  if (now >= t.sprintAt) t.sprint = t.sprintWant
 }
 
 /** Shooting: returns the aim drag this step in pixels. */

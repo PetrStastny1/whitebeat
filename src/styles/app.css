@@ -719,26 +719,53 @@ button {
   border: 1px solid var(--hud-edge);
 }
 /* Hold: the finger goes down and stays, a ring fills round it (big: it is the whole game). */
-.coach[data-step='hold'] .ghost,
-.coach[data-step='release'] .ghost {
+.coach[data-step='start'] .ghost,
+.coach[data-step='steer'] .ghost {
   width: max(110px, calc(var(--u) * 15));
   height: max(110px, calc(var(--u) * 15));
 }
-.coach[data-step='hold'] .ghost svg {
+.coach[data-step='start'] .ghost svg {
+  animation: tap 0.9s ease-in-out infinite;
+}
+.coach[data-step='start'] .ring1 {
+  animation: ping 0.9s ease-out infinite;
+}
+/* Steer: the thumb sweeps left and right. */
+.coach[data-step='steer'] .ghost svg {
+  animation: sweep 1.6s ease-in-out infinite;
+}
+@keyframes sweep {
+  0%,
+  100% {
+    transform: translateX(-46px) rotate(-8deg);
+  }
+  50% {
+    transform: translateX(46px) rotate(8deg);
+  }
+}
+/* Sprint: the finger holds the button, a ring fills. */
+.coach[data-step='sprint'] {
+  translate: -82% -100%;
+}
+.coach[data-step='sprint'] .ghost svg {
   animation: hold 1.8s ease-in-out infinite;
 }
-.coach[data-step='hold'] .ring1 {
+.coach[data-step='sprint'] .ring1 {
   animation: holdring 1.8s ease-in-out infinite;
 }
 /* Release: the finger lifts off, rings fly up. */
-.coach[data-step='release'] .ghost svg {
+/* Ease: the finger lifts off the button, rings fly up. */
+.coach[data-step='ease'] {
+  translate: -82% -100%;
+}
+.coach[data-step='ease'] .ghost svg {
   animation: lift 1.4s ease-in-out infinite;
 }
-.coach[data-step='release'] .ring1,
-.coach[data-step='release'] .ring2 {
+.coach[data-step='ease'] .ring1,
+.coach[data-step='ease'] .ring2 {
   animation: liftring 1.4s ease-out infinite;
 }
-.coach[data-step='release'] .ring2 {
+.coach[data-step='ease'] .ring2 {
   animation-delay: 0.2s;
 }
 /* Tap: on the reticle, quick taps with a ping. */
@@ -849,54 +876,126 @@ button {
     transform: translateY(-40px) scale(1.6);
   }
 }
-.ctl {
-  z-index: 3;
+/* SPRINT: a big round button bottom right (above the course card); its ring is the energy. */
+.sprint-btn {
   position: absolute;
-  left: 50%;
-  bottom: calc(var(--u) * 2.4 + env(safe-area-inset-bottom));
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 14px 4px 6px;
-  border-radius: 999px;
+  z-index: 3;
+  right: calc(var(--u) * 2.4 + env(safe-area-inset-right));
+  bottom: calc(var(--u) * 26 + env(safe-area-inset-bottom));
+  width: max(96px, calc(var(--u) * 15));
+  height: max(96px, calc(var(--u) * 15));
+  border-radius: 50%;
+  border: 2px solid var(--hud-edge);
   background: var(--hud-glass);
-  border: 1px solid var(--hud-edge);
+  box-shadow: var(--hud-shadow);
+  color: var(--white);
+  pointer-events: auto;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  font-family: var(--font-hud);
+  font-style: italic;
+  font-weight: 800;
+  text-transform: uppercase;
+  font-size: max(15px, calc(var(--u) * 2.2));
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sprint-btn[hidden] {
+  display: none;
+}
+.sprint-btn .ring {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.sprint-btn .ring circle {
+  fill: none;
+  stroke-width: 6;
+}
+.sprint-btn .ring .track {
+  stroke: var(--menu-off);
+}
+.sprint-btn .ring .fill {
+  stroke: var(--cyan);
+  stroke-linecap: round;
+}
+.sprint-btn .chev {
+  width: 42%;
+  height: auto;
+}
+.sprint-btn .chev path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sprint-btn[data-on] {
+  background: var(--cyan);
+  color: var(--hud-ink);
+  transform: scale(0.94);
+}
+.sprint-btn[data-empty] {
+  opacity: 0.5;
+}
+.sprint-btn[data-empty] .ring .fill {
+  stroke: var(--hud-red);
+}
+@media (orientation: portrait) {
+  .sprint-btn {
+    bottom: calc(var(--u) * 33 + env(safe-area-inset-bottom));
+  }
+}
+/* The floating joystick (joystick steering). */
+.stick {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  top: 0;
+  width: 120px;
+  height: 120px;
+  margin: -60px 0 0 -60px;
+  border-radius: 50%;
+  border: 2px solid var(--hud-edge);
+  background: var(--hud-glass);
+  opacity: 0.85;
+}
+.stick[hidden] {
+  display: none;
+}
+.stick .knob {
+  position: absolute;
+  left: 30px;
+  top: 30px;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--cyan);
+  box-shadow: var(--hud-shadow);
+}
+/* Drafting: a chevron badge over the skier. */
+.draft {
+  position: absolute;
+  left: 0;
+  top: 0;
+  translate: -50% -100%;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: var(--cyan);
+  color: var(--hud-ink);
   font-style: italic;
   font-weight: 800;
   text-transform: uppercase;
   font-size: max(14px, calc(var(--u) * 2));
 }
-.ctl[hidden] {
+.draft[hidden] {
   display: none;
 }
-.ctl .hand {
-  width: 34px;
-  height: 34px;
-  transition: transform var(--fast);
-}
-.ctl .hand svg {
-  width: 100%;
-  height: 100%;
-}
-.ctl .hand .press {
-  display: none;
-}
-.ctl[data-state='push'] {
-  border-color: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(33, 212, 245, 0.35);
-}
-.ctl[data-state='push'] .hand {
-  transform: translateY(4px) scale(0.92);
-}
-.ctl[data-state='glide'] .hand {
-  transform: translateY(-3px);
-  opacity: 0.7;
-}
-@media (orientation: portrait) {
-  .ctl {
-    bottom: calc(var(--u) * 37 + env(safe-area-inset-bottom));
-  }
+.draft span {
+  margin-right: 4px;
 }
 
 .countdown {
@@ -1050,7 +1149,7 @@ button {
 #hud[data-scope] .map-card {
   opacity: 0.6;
 }
-#hud[data-scope] .coach[data-step='hold'] {
+#hud[data-scope] .coach[data-step='start'] {
   display: none;
 }
 /* The scope: a dark tube round a large lens that shows the whole plate; the reticle (thick posts, thin hairs, a

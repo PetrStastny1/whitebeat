@@ -105,3 +105,11 @@ export function planAt(s: number): { x: number; z: number; dx: number; dz: numbe
   const d = Math.hypot(dx, dz) || 1
   return { x: a.x + dx * f, z: a.z + dz * f, dx: dx / d, dz: dz / d }
 }
+
+/** Signed curvature of the plan at s (radians of heading per metre; + turns towards the right of travel). */
+export function curvatureAt(s: number): number {
+  const a = planAt(s - 1.5)
+  const b = planAt(s + 1.5)
+  const cross = a.dx * b.dz - a.dz * b.dx
+  return Math.asin(Math.max(-1, Math.min(1, cross))) / 3
+}

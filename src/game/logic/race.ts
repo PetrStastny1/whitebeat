@@ -1,8 +1,8 @@
-import { PASS_GAP, COUNTDOWN, EFFORT_TAU, DRAFT, HEART, LANES, LAPS, PENALTY_METRES, PUSH, RANGE, REWARD } from './config.ts'
+import { BLOCK, COUNTDOWN, DRAFT, EFFORT_TAU, ENERGY, HEART, LANE_WIDTH, LANES, LAPS, PACE, PENALTY_METRES, RANGE, REWARD, STEER } from './config.ts'
 import { seeded, type Rng } from './rng.ts'
 import { boutDone, boutHits, canFire, fire, newBout, stepBout, type Bout, type Posture } from './shooting.ts'
-import { legs, newMotion, pushEffort, stridePeriod, stepMotion, stepRest, type Motion } from './skier.ts'
-import { gradeAt, LAP_LENGTH } from './track.ts'
+import { legs, newMotion, stridePeriod, stepMotion, stepRest, type Motion } from './skier.ts'
+import { curvatureAt, gradeAt, LAP_LENGTH } from './track.ts'
 
 /**
  * The sprint race: three laps, a prone bout after lap 1 and a standing bout after lap 2, a penalty loop per
@@ -66,22 +66,28 @@ export interface Racer {
 }
 
 export interface PlayerControl {
-  /** Stride phase: 0 just pushed … 1 ready for the next push (held = it pushes at once). */
-  ring: number
+  /** SPRINT held (0 … 1, analogue on a stick) and the line the player steers to (groove units). */
+  sprint: number
+  laneTarget: number
+  /** 0 … 1: spent by sprinting, refilled by cruising, tucking and the range. */
+  energy: number
+  /** Ran the tank dry: no sprint and a slower cruise until the energy is back above ENERGY.recover. */
+  exhausted: boolean
   down: boolean
-  /** First race: the gun has gone but nobody moves until the player first holds. */
+  /** First race: the gun has gone but nobody moves until the player first touches. */
   waiting: boolean
-  /** Seconds the finger has been up (glide) and down (push) in a row. */
-  upTime: number
+  /** Blocked by someone on the line ahead (the HUD and the view show contact). */
+  blocked: boolean
   /** Stats for the kill criteria. */
   presses: number
-  downTime: number
+  sprintTime: number
   skiTime: number
-  pushes: number
+  bumps: number
 }
 
 export type RaceEvent =
   | { type: 'push'; racer: number }
+  | { type: 'bump'; racer: number }
   | { type: 'beat' }
   | { type: 'shot'; racer: number; hit: boolean; target: number; x: number; y: number }
   | { type: 'clean'; racer: number }
@@ -104,23 +110,31 @@ export interface Race {
 }
 
 export interface Input {
+  /** Finger / button down (the range: hold the breath, release to fire; the first race's start). */
   down: boolean
   pressed: boolean
   released: boolean
-  swipe: -1 | 0 | 1
+  /** Steering: a rate (−1 … 1, keys and sticks) and a direct shift of the line in groove units (a thumb drag). */
+  steer: number
+  steerBy: number
+  /** SPRINT (0 … 1). */
+  sprint: number
   /** Drag this step in CSS pixels (aiming on the range). */
   aimDx: number
   aimDy: number
 }
 
-export const NO_INPUT: Input = { down: false, pressed: false, released: false, swipe: 0, aimDx: 0, aimDy: 0 }
+export const NO_INPUT: Input = { down: false, pressed: false, released: false, steer: 0, steerBy: 0, sprint: 0, aimDx: 0, aimDy: 0 }
+
+/** Rivals' effort scale (tuned with tools/sim.ts so good play wins about a third of the races). */
+export const RIVAL_PACE = 1.4
 
 const RIVALS: { name: string; bib: number; pace: Pace }[] = [
-  { name: 'Strenn', bib: 3, pace: { flat: 1.477, climb: 1.399, kick: 0.06, accuracy: 0.84, shotTime: 2.3 } },
-  { name: 'Vellar', bib: 5, pace: { flat: 1.337, climb: 1.306, kick: 0.04, accuracy: 0.95, shotTime: 2.8 } },
-  { name: 'Okko', bib: 9, pace: { flat: 1.431, climb: 1.337, kick: 0.1, accuracy: 0.76, shotTime: 2.0 } },
-  { name: 'Marien', bib: 11, pace: { flat: 1.306, climb: 1.244, kick: 0.05, accuracy: 0.90, shotTime: 2.5 } },
-  { name: 'Talvi', bib: 14, pace: { flat: 1.213, climb: 1.151, kick: 0.08, accuracy: 0.82, shotTime: 2.6 } },
+  { name: 'Strenn', bib: 3, pace: { flat: 0.95 * RIVAL_PACE, climb: 0.9 * RIVAL_PACE, kick: 0.06, accuracy: 0.84, shotTime: 2.3 } },
+  { name: 'Vellar', bib: 5, pace: { flat: 0.86 * RIVAL_PACE, climb: 0.84 * RIVAL_PACE, kick: 0.04, accuracy: 0.95, shotTime: 2.8 } },
+  { name: 'Okko', bib: 9, pace: { flat: 0.92 * RIVAL_PACE, climb: 0.86 * RIVAL_PACE, kick: 0.1, accuracy: 0.76, shotTime: 2.0 } },
+  { name: 'Marien', bib: 11, pace: { flat: 0.84 * RIVAL_PACE, climb: 0.8 * RIVAL_PACE, kick: 0.05, accuracy: 0.90, shotTime: 2.5 } },
+  { name: 'Talvi', bib: 14, pace: { flat: 0.78 * RIVAL_PACE, climb: 0.74 * RIVAL_PACE, kick: 0.08, accuracy: 0.82, shotTime: 2.6 } },
 ]
 
 /** Start grid: staggered across the three grooves, the player at the back (there is always a groove to pass in). */
@@ -134,7 +148,7 @@ const GRID: { s: number; lane: number }[] = [
 const PLAYER_GRID = { s: -10, lane: 0 }
 
 export interface RaceOptions {
-  /** The first race: after the countdown everyone waits on the line until the player holds. */
+  /** The first race: after the countdown everyone waits on the line until the player touches. */
   waitForHold?: boolean
   rivals?: number
 }
@@ -150,7 +164,7 @@ export function newRace(seed: number, options: RaceOptions = {}): Race {
     rng,
     clock: -COUNTDOWN,
     racers,
-    control: { ring: 1, down: false, waiting: options.waitForHold ?? false, upTime: 0, presses: 0, downTime: 0, skiTime: 0, pushes: 0 },
+    control: { sprint: 0, laneTarget: PLAYER_GRID.lane, energy: 1, exhausted: false, down: false, waiting: options.waitForHold ?? false, blocked: false, presses: 0, sprintTime: 0, skiTime: 0, bumps: 0 },
     events: [],
     standingWind,
     done: false,
@@ -194,48 +208,38 @@ function stepPlayer(race: Race, r: Racer, input: Input, dt: number): void {
   const c = race.control
   c.down = input.down
   if (input.pressed) c.presses++
-  if (input.down) c.downTime += dt
   if (isRange(r.stage)) {
+    c.energy = Math.min(1, c.energy + ENERGY.rangeRegen * dt)
+    c.sprint = 0
     rangeStep(race, r, dt, input)
     return
   }
   c.skiTime += dt
   const m = r.motion
-  if (input.swipe !== 0 && isLap(r.stage)) {
-    const lane = Math.max(LANES[0], Math.min(LANES[2], m.lane + input.swipe))
-    if (lane !== m.lane) {
-      m.lane = lane
-      race.events.push({ type: 'lane', lane })
-    }
-  }
+  // Steering: the line moves with the thumb (or at a rate with keys and sticks).
+  if (isLap(r.stage)) {
+    c.laneTarget = Math.max(-STEER.max, Math.min(STEER.max, c.laneTarget + input.steerBy + input.steer * STEER.rate * dt))
+    m.lane = c.laneTarget
+  } else m.lane = c.laneTarget = 0
   const grade = isPenalty(r.stage) ? 0 : gradeAt(r.s)
-  const period = stridePeriod(grade)
-  // Released, the skis glide and the next stride is ready; held, a push lands on every stride.
-  c.ring = Math.min(1, c.ring + dt / period)
-  if (input.down) {
-    c.upTime = 0
-    m.tuck = false
-    if (c.ring >= 1) {
-      c.pushes++
-      push(race, r, PUSH, period)
-      c.ring = 0
-    }
-  } else {
-    c.upTime += dt
-    m.tuck = grade < -0.025
-  }
-  r.stride = m.tuck || !input.down ? r.stride : Math.min(1, c.ring)
-  steerAround(race, r, PASS_GAP)
+  // Sprint, as far as the energy goes; it drains faster uphill and refills while cruising or tucking.
+  if (c.energy <= ENERGY.low) c.exhausted = true
+  else if (c.energy >= ENERGY.recover) c.exhausted = false
+  const sprint = c.exhausted ? 0 : Math.max(0, Math.min(1, input.sprint))
+  c.sprint = sprint
+  if (sprint > 0) c.sprintTime += dt * sprint
+  const descent = grade < -0.025
+  m.tuck = descent && sprint < 0.3
+  const drain = (sprint / ENERGY.drain) * (1 + ENERGY.climbDrain * Math.max(0, grade) * 10)
+  c.energy = Math.max(0, Math.min(1, c.energy - drain * dt + (sprint > 0 ? 0 : m.tuck ? ENERGY.tuckRegen : ENERGY.regen) * dt))
+  const want = m.tuck ? 0 : c.exhausted ? PACE.cruise * PACE.empty : PACE.cruise + sprint * (PACE.sprint - PACE.cruise)
+  r.pacing += (want - r.pacing) * (1 - Math.exp(-dt / PACE.tau))
+  // The pace is held smoothly (no single pushes); undo the leak stepMotion applies.
+  m.effort = (r.pacing * legs(m)) / Math.exp(-dt / EFFORT_TAU)
+  const before = r.stride
+  r.stride = m.tuck ? r.stride : (r.stride + dt / stridePeriod(grade)) % 1
+  if (r.stride < before) race.events.push({ type: 'push', racer: r.id })
   move(race, r, grade, dt)
-}
-
-function push(race: Race, r: Racer, q: number, period: number): void {
-  const m = r.motion
-  const power = q * legs(m)
-  m.effort += pushEffort(power, period)
-  m.v += 0.12 * power
-  r.lastPush = q
-  race.events.push({ type: 'push', racer: r.id })
 }
 
 function stepRival(race: Race, r: Racer, dt: number): void {
@@ -270,6 +274,16 @@ function steerAround(race: Race, r: Racer, within: number): void {
   if (r.player) race.events.push({ type: 'lane', lane: free })
 }
 
+/** The racer right ahead on the same line (closer than BLOCK.gap), if any. */
+function blocker(race: Race, r: Racer): Racer | null {
+  for (const o of race.racers) {
+    if (o === r || o.stage !== r.stage) continue
+    const gap = o.s - r.s
+    if (gap > 0 && gap < BLOCK.gap && Math.abs(o.motion.laneX - r.motion.laneX) < BLOCK.width) return o
+  }
+  return null
+}
+
 export function occupiedBeside(race: Race, r: Racer, lane: number): boolean {
   return race.racers.some((o) => o !== r && o.stage === r.stage && Math.abs(o.motion.laneX - lane) < 0.6 && Math.abs(o.s - r.s) < 1.6)
 }
@@ -298,7 +312,21 @@ function move(race: Race, r: Racer, grade: number, dt: number): void {
     r.drafting = true
   }
   stepMotion(m, grade, dt, draft, heartLoad)
-  r.s += m.v * dt
+  // Contact: someone on your line just ahead holds you to their speed; running into them costs a little.
+  const block = isLap(r.stage) ? blocker(race, r) : null
+  const wasBlocked = r.player && race.control.blocked
+  if (r.player) race.control.blocked = block !== null
+  if (block && m.v > block.motion.v) {
+    if (r.player && !wasBlocked && m.v - block.motion.v > 0.6) {
+      m.v *= BLOCK.bump
+      race.control.bumps++
+      race.events.push({ type: 'bump', racer: r.id })
+    }
+    m.v = Math.min(m.v, block.motion.v)
+  }
+  // The inside of a curve is shorter: progress along the centre line grows as the line cuts the corner.
+  const offset = isLap(r.stage) ? m.laneX * LANE_WIDTH : 0
+  r.s += (m.v * dt) / Math.max(0.85, 1 - curvatureAt(r.s) * offset)
   if (isLap(r.stage) && r.s >= LAP_LENGTH) {
     if (r.stage === 6) {
       r.stage = FINISHED

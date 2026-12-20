@@ -76,8 +76,13 @@ function seedOf(): number {
 }
 
 // ---------- Input ----------
-const input = { down: false, pressedQueued: false, releasedQueued: false, swipe: 0 as -1 | 0 | 1, dx: 0, dy: 0 }
-let gesture: { x: number; y: number; t: number; swiped: boolean; id: number } | null = null
+// Skiing: the skier runs by itself. Swipe scheme: a thumb dragged anywhere moves the line across the track, the
+// SPRINT button (bottom right) held = sprint. Joystick scheme: a floating stick under the left thumb (x steers,
+// up = sprint intensity) plus the same button. Keys: A/D or arrows steer, Space/W/Up sprint. Gamepad: left stick,
+// A or RT. On the range every touch, Space or A is the trigger (hold = breath, release = fire).
+const input = { down: false, pressedQueued: false, releasedQueued: false, dx: 0, dy: 0, steerBy: 0, keySteer: 0, keySprint: false, buttonSprint: false, stickX: 0, stickY: 0 }
+const keys = new Set<string>()
+let steerPointer: { id: number; x: number; y: number } | null = null
 const stage = document.getElementById('stage')!
 
 function press(): void {
@@ -88,31 +93,71 @@ function press(): void {
 function release(): void {
   if (input.down) input.releasedQueued = true
   input.down = false
+  input.buttonSprint = false
+  input.stickX = input.stickY = 0
+  steerPointer = null
+  hud.stick(null)
 }
+/** A full track width (2.7 groove units) is about 60 % of the screen width under the thumb. */
+const steerScale = (): number => 2.7 / (innerWidth * 0.6)
 stage.addEventListener('pointerdown', (e) => {
   if (mode !== 'race') return
-  gesture = { x: e.clientX, y: e.clientY, t: performance.now(), swiped: false, id: e.pointerId }
   stage.setPointerCapture(e.pointerId)
   press()
-})
-stage.addEventListener('pointermove', (e) => {
-  if (!gesture || e.pointerId !== gesture.id || !input.down) return
-  input.dx += e.movementX || 0
-  input.dy += e.movementY || 0
-  const dx = e.clientX - gesture.x
-  const dy = e.clientY - gesture.y
-  if (!gesture.swiped && Math.abs(dx) > 46 && Math.abs(dx) > Math.abs(dy) * 2 && performance.now() - gesture.t < 320 && isLap(player(race).stage)) {
-    gesture.swiped = true
-    input.swipe = dx > 0 ? 1 : -1
+  if (!steerPointer) {
+    steerPointer = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    if (save.controls === 'joystick' && isLap(player(race).stage)) hud.stick({ x: e.clientX, y: e.clientY, kx: 0, ky: 0 })
   }
 })
+stage.addEventListener('pointermove', (e) => {
+  if (!steerPointer || e.pointerId !== steerPointer.id) return
+  input.dx += e.movementX || 0
+  input.dy += e.movementY || 0
+  if (!isLap(player(race).stage)) return
+  if (save.controls === 'joystick') {
+    const r = 60
+    const kx = Math.max(-1, Math.min(1, (e.clientX - steerPointer.x) / r))
+    const ky = Math.max(-1, Math.min(1, (e.clientY - steerPointer.y) / r))
+    input.stickX = Math.abs(kx) < 0.12 ? 0 : kx
+    input.stickY = ky < -0.2 ? Math.min(1, (-ky - 0.2) / 0.7) : 0
+    hud.stick({ x: steerPointer.x, y: steerPointer.y, kx, ky })
+  } else input.steerBy += (e.movementX || 0) * steerScale()
+})
 const end = (e: PointerEvent) => {
-  if (gesture && e.pointerId === gesture.id) gesture = null
-  release()
+  if (steerPointer && e.pointerId === steerPointer.id) {
+    steerPointer = null
+    input.stickX = input.stickY = 0
+    hud.stick(null)
+  }
+  if (!steerPointer && !input.buttonSprint) {
+    if (input.down) input.releasedQueued = true
+    input.down = false
+  }
 }
 stage.addEventListener('pointerup', end)
 stage.addEventListener('pointercancel', end)
-const HOLD_KEYS = new Set(['Space', 'ArrowUp', 'KeyW', 'ArrowDown', 'KeyS'])
+/** The SPRINT button: its own pointer, so it works together with the steering thumb. */
+function wireSprint(): void {
+  const b = hud.sprintButton
+  b.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    b.setPointerCapture(e.pointerId)
+    sound.unlock()
+    input.buttonSprint = true
+    press()
+  })
+  const up = () => {
+    input.buttonSprint = false
+    if (!steerPointer) {
+      if (input.down) input.releasedQueued = true
+      input.down = false
+    }
+  }
+  b.addEventListener('pointerup', up)
+  b.addEventListener('pointercancel', up)
+}
+const STEER_KEYS: Record<string, number> = { ArrowLeft: -1, KeyA: -1, ArrowRight: 1, KeyD: 1 }
+const SPRINT_KEYS = new Set(['Space', 'ArrowUp', 'KeyW'])
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && escape) {
     e.preventDefault()
@@ -125,25 +170,56 @@ addEventListener('keydown', (e) => {
     return
   }
   if (mode !== 'race') return
-  if (HOLD_KEYS.has(e.code)) {
-    e.preventDefault()
-    if (!e.repeat) press()
-  } else if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'ArrowRight' || e.code === 'KeyD') {
-    const dir = e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1
-    // On the track a lane change (the skier's left is the screen's left); on the range a sight nudge.
-    if (isLap(player(race).stage)) input.swipe = dir
-    else input.dx += dir * 8
-  }
+  if (SPRINT_KEYS.has(e.code) || e.code in STEER_KEYS) e.preventDefault()
+  if (e.repeat) return
+  keys.add(e.code)
+  if (SPRINT_KEYS.has(e.code)) press()
+  // On the range the arrow keys nudge the sight.
+  if (e.code in STEER_KEYS && !isLap(player(race).stage)) input.dx += STEER_KEYS[e.code] * 8
 })
 addEventListener('keyup', (e) => {
-  if (HOLD_KEYS.has(e.code)) release()
+  keys.delete(e.code)
+  if (SPRINT_KEYS.has(e.code) && ![...SPRINT_KEYS].some((k) => keys.has(k)) && !steerPointer && !input.buttonSprint) {
+    if (input.down) input.releasedQueued = true
+    input.down = false
+  }
 })
+
+/** Gamepad (polled each step): left stick steers, A or RT sprints (and fires on the range). */
+const pad = { was: false }
+function gamepad(): { steer: number; sprint: number; button: boolean } {
+  const gp = navigator.getGamepads?.().find((g) => g)
+  if (!gp) return { steer: 0, sprint: 0, button: false }
+  const x = gp.axes[0] ?? 0
+  const rt = gp.buttons[7]?.value ?? 0
+  const a = gp.buttons[0]?.pressed ?? false
+  return { steer: Math.abs(x) < 0.15 ? 0 : x, sprint: Math.max(rt, a ? 1 : 0), button: a || rt > 0.5 }
+}
 
 /** The input for one logic step: edges are delivered once; a tap shorter than a step still presses and releases. */
 function takeInput(): Input {
-  const out: Input = { down: input.down || (input.pressedQueued && input.releasedQueued), pressed: input.pressedQueued, released: input.releasedQueued, swipe: input.swipe, aimDx: input.dx, aimDy: input.dy }
+  const gp = gamepad()
+  if (gp.button && !pad.was) press()
+  if (!gp.button && pad.was && !steerPointer && !input.buttonSprint && ![...SPRINT_KEYS].some((k) => keys.has(k))) {
+    if (input.down) input.releasedQueued = true
+    input.down = false
+  }
+  pad.was = gp.button
+  const keySteer = Object.entries(STEER_KEYS).reduce((sum, [k, d]) => sum + (keys.has(k) ? d : 0), 0)
+  const keySprint = [...SPRINT_KEYS].some((k) => keys.has(k))
+  const sprint = Math.max(input.buttonSprint || keySprint ? 1 : 0, input.stickY, gp.sprint)
+  const out: Input = {
+    down: input.down || (input.pressedQueued && input.releasedQueued),
+    pressed: input.pressedQueued,
+    released: input.releasedQueued,
+    steer: Math.max(-1, Math.min(1, keySteer + input.stickX + gp.steer)),
+    steerBy: input.steerBy,
+    sprint,
+    aimDx: input.dx,
+    aimDy: input.dy,
+  }
   input.pressedQueued = input.releasedQueued = false
-  input.swipe = 0
+  input.steerBy = 0
   input.dx = input.dy = 0
   return out
 }
@@ -211,6 +287,7 @@ function applySettings(patch: Partial<Save>): void {
     const tutorial = hud.tutorial
     hud = new Hud(hudRoot)
     hud.pauseButton.addEventListener('click', pause)
+    wireSprint()
     hud.tutorial = tutorial
   }
 }
@@ -267,6 +344,7 @@ function resume(): void {
   escape = pause
 }
 hud.pauseButton.addEventListener('click', pause)
+wireSprint()
 // Leaving the tab pauses the race.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && mode === 'race') pause()

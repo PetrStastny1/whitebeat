@@ -1,6 +1,6 @@
-// Kill-criteria simulation (logic only): a human-like thumb races the sprint in each skiing style (hold = push,
-// release = glide) and each shooting style, over many seeds. Prints race time, place, win share, the share of
-// time the finger is down, heart rate on arrival at each bout, seconds in the red, hits.
+// Kill-criteria simulation (logic only): a human-like player races the sprint in each skiing style (auto-run,
+// steering, sprint) and each shooting style, over many seeds. Prints race time, place, win share, the share of
+// time sprinting, bumps, heart rate on arrival at each bout, seconds in the red, hits.
 // Usage: node tools/sim.ts [seeds]
 import { HEART, STEP } from '../src/game/logic/config.ts'
 import { newThumb, thumbInput, type ShootStyle, type SkiStyle } from '../src/game/logic/bot.ts'
@@ -8,7 +8,7 @@ import { newRace, player, result, stepRace, type Race } from '../src/game/logic/
 
 const seeds = Number(process.argv[2] ?? 40)
 
-interface Row { time: number; place: number; win: number; podium: number; down: number; hr1: number; hr2: number; red: number; hits: number; lap: number }
+interface Row { time: number; place: number; win: number; podium: number; down: number; bumps: number; hr1: number; hr2: number; red: number; hits: number; lap: number }
 
 export function run(ski: SkiStyle, shoot: ShootStyle, seed: number): Row {
   const race: Race = newRace(seed)
@@ -34,18 +34,18 @@ export function run(ski: SkiStyle, shoot: ShootStyle, seed: number): Row {
   }
   const c = race.control
   const r = result(race)
-  return { time: r.time, place: r.place, win: r.place === 1 ? 1 : 0, podium: r.place <= 3 ? 1 : 0, down: c.downTime / Math.max(1, race.clock), hr1: arrive[0] ?? 0, hr2: arrive[1] ?? 0, red, hits: r.hits, lap: laps[0] ?? 0 }
+  return { time: r.time, place: r.place, win: r.place === 1 ? 1 : 0, podium: r.place <= 3 ? 1 : 0, down: c.sprintTime / Math.max(1, c.skiTime), bumps: c.bumps, hr1: arrive[0] ?? 0, hr2: arrive[1] ?? 0, red, hits: r.hits, lap: laps[0] ?? 0 }
 }
 
 const avg = (rows: Row[], k: keyof Row) => rows.reduce((a, r) => a + r[k], 0) / rows.length
 const fmt = (n: number, d = 1) => n.toFixed(d).padStart(6)
 console.log(`${seeds} seeds`)
-console.log('style  shoot      time  place   win%  podium%  finger-down  lap1 s  hr@prone hr@stand  red s  hits')
-for (const ski of ['smart', 'glide', 'hold', 'idle'] as SkiStyle[]) {
+console.log('style    shoot      time  place   win%  podium%  sprint  bumps  lap1 s  hr@prone hr@stand  red s  hits')
+for (const ski of ['smart', 'cruise', 'sprinter', 'idle'] as SkiStyle[]) {
   for (const shoot of ['patient', 'naive'] as ShootStyle[]) {
     if (ski === 'idle' && shoot === 'naive') continue
     const rows = Array.from({ length: seeds }, (_, i) => run(ski, shoot, i + 1))
-    console.log(`${ski.padEnd(6)} ${shoot.padEnd(7)} ${fmt(avg(rows, 'time'))} ${fmt(avg(rows, 'place'))} ${fmt(avg(rows, 'win') * 100, 0)}   ${fmt(avg(rows, 'podium') * 100, 0)}      ${fmt(avg(rows, 'down') * 100, 0)} %    ${fmt(avg(rows, 'lap'))}  ${fmt(avg(rows, 'hr1'), 0)}  ${fmt(avg(rows, 'hr2'), 0)}  ${fmt(avg(rows, 'red'), 0)} ${fmt(avg(rows, 'hits'))}`)
+    console.log(`${ski.padEnd(8)} ${shoot.padEnd(7)} ${fmt(avg(rows, 'time'))} ${fmt(avg(rows, 'place'))} ${fmt(avg(rows, 'win') * 100, 0)}   ${fmt(avg(rows, 'podium') * 100, 0)}   ${fmt(avg(rows, 'down') * 100, 0)} % ${fmt(avg(rows, 'bumps'), 1)}    ${fmt(avg(rows, 'lap'))}  ${fmt(avg(rows, 'hr1'), 0)}  ${fmt(avg(rows, 'hr2'), 0)}  ${fmt(avg(rows, 'red'), 0)} ${fmt(avg(rows, 'hits'))}`)
   }
 }
 

@@ -1,5 +1,14 @@
 import {
   ACESFilmicToneMapping,
+  AdditiveBlending,
+  BufferGeometry,
+  CanvasTexture,
+  DoubleSide,
+  Float32BufferAttribute,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
   Color,
   Matrix4,
   PCFShadowMap,
@@ -11,9 +20,9 @@ import {
   type Object3D,
 } from 'three'
 import { PENALTY_METRES, RANGE } from '../logic/config.ts'
-import { FINISHED, isLap, isPenalty, isRange, player, type Race, type RaceEvent, type Racer } from '../logic/race.ts'
+import { FINISHED, isLap, isPenalty, isRange, nearestAhead, player, type Race, type RaceEvent, type Racer } from '../logic/race.ts'
 import { sightOffset } from '../logic/shooting.ts'
-import { gradeAt, LAP_LENGTH } from '../logic/track.ts'
+import { curvatureAt, gradeAt, LAP_LENGTH } from '../logic/track.ts'
 import type { SceneTextures } from './assets.ts'
 import { AthleteKit, LOOKS, type AthleteModels, type ClipName, type Pose, type Rig } from './athlete.ts'
 import { BREATH, snowfall, Spray, WHITE } from './effects.ts'
@@ -73,6 +82,8 @@ export class RaceView {
   private readonly spray = new Spray()
   private readonly snow = snowfall(1)
   private readonly windFlags: Object3D[]
+  /** Slipstream wedges on the snow behind rivals near the player (brighter when the player is in one). */
+  private readonly cones: InstancedMesh
   private readonly camPos = new Vector3(-20, 6, 8)
   private readonly camLook = new Vector3()
   private camFov = 55
@@ -103,6 +114,8 @@ export class RaceView {
     const { group, flags } = rangeWindFlags()
     this.windFlags = flags
     this.world.scene.add(group, this.kit.equipment.group, this.spray.points, this.snow.points)
+    this.cones = draftCones(racers)
+    this.world.scene.add(this.cones, racingLine())
     for (let i = 0; i < racers; i++) {
       const hi = this.kit.rig(LOOKS[i % LOOKS.length], i, 'racer')
       const lo = this.kit.rig(LOOKS[i % LOOKS.length], i, 'lod')
@@ -277,6 +290,7 @@ export class RaceView {
       }
     })
     eq.flush()
+    this.updateCones(race)
     this.updateBoards(race)
     this.spray.update(dt)
     this.updateCamera(race, me, dt)
@@ -435,6 +449,26 @@ export class RaceView {
   private readonly m = new Matrix4()
   private readonly q = new Quaternion()
 
+  private updateCones(race: Race): void {
+    const me = player(race)
+    const c = new Color()
+    race.racers.forEach((r, i) => {
+      const v = this.visuals[i]
+      const gap = r.s - me.s
+      const show = !r.player && isLap(r.stage) && r.stage === me.stage && gap > 0 && gap < 16
+      if (!show) {
+        this.cones.setMatrixAt(i, this.m.makeScale(0, 0, 0))
+        return
+      }
+      const inIt = me.drafting && nearestAhead(race, me, me.motion.laneX)?.racer === r
+      const at = v.rig.root.position.clone().add(new Vector3(0, 0.07, 0))
+      this.cones.setMatrixAt(i, this.m.compose(at, this.q.setFromAxisAngle(UP, Math.PI / 2 - v.yaw), this.s1))
+      this.cones.setColorAt(i, c.set(inIt ? '#3fe4ff' : '#1a6f8a'))
+    })
+    this.cones.instanceMatrix.needsUpdate = true
+    if (this.cones.instanceColor) this.cones.instanceColor.needsUpdate = true
+  }
+
   private updateBoards(race: Race): void {
     const { discs, covers, zones } = this.world.boards
     const black = RANGE.standingRadius
@@ -527,7 +561,8 @@ export class RaceView {
       fov = (portrait ? 62 : 56) + Math.max(0, speed - 8) * 1.2
       rate = 8
     }
-    const k = 1 - Math.exp(-dt * rate)
+    const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * rate)
+    this.snapCamera = false
     this.camPos.lerp(pos, k)
     this.camLook.lerp(look, k)
     this.camFov += (fov - this.camFov) * k
@@ -592,11 +627,14 @@ export class RaceView {
 
   /** Captures after a logic fast-forward: drop the glide-in smoothing so everyone stands where the logic puts them. */
   snapVisuals(): void {
+    this.snapCamera = true
     for (const v of this.visuals) {
       v.offset.set(0, 0, 0)
       v.last = null
     }
   }
+
+  private snapCamera = false
 
   /** Captures: hold the over-the-shoulder view on the mat instead of the scope. */
   forceShoulder = false
@@ -664,4 +702,61 @@ export class RaceView {
   info(): { calls: number; triangles: number } {
     return { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles }
   }
+}
+
+/** Slipstream wedges: a soft additive gradient on the snow, 7 m long behind a skier, narrowing away. */
+function draftCones(count: number): InstancedMesh {
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 256
+  const g = c.getContext('2d')!
+  const grad = g.createLinearGradient(0, 0, 0, 256)
+  grad.addColorStop(0, 'rgba(255,255,255,0.9)')
+  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  g.fillStyle = grad
+  g.beginPath()
+  g.moveTo(8, 0)
+  g.lineTo(56, 0)
+  g.lineTo(38, 256)
+  g.lineTo(26, 256)
+  g.closePath()
+  g.fill()
+  const geo = new PlaneGeometry(1.4, 7).rotateX(-Math.PI / 2).translate(0, 0, -3.6)
+  const mesh = new InstancedMesh(geo, new MeshBasicMaterial({ map: new CanvasTexture(c), transparent: true, blending: AdditiveBlending, depthWrite: false, side: DoubleSide }), count)
+  mesh.frustumCulled = false
+  mesh.renderOrder = 2
+  for (let i = 0; i < count; i++) mesh.setColorAt(i, new Color('#000000'))
+  return mesh
+}
+
+/** The racing line: a faint dashed cyan line that takes the inside of each curve (shorter, so faster). */
+function racingLine(): Mesh {
+  const N = 600
+  const raw = Array.from({ length: N }, (_, i) => curvatureAt((i / N) * LAP_LENGTH + 5))
+  const offs = raw.map((_, i) => {
+    let sum = 0
+    for (let k = -8; k <= 8; k++) sum += raw[(i + k + N) % N]
+    return Math.max(-1.15, Math.min(1.15, (sum / 17) * 70))
+  })
+  const pos: number[] = []
+  const col: number[] = []
+  const idx: number[] = []
+  for (let i = 0; i <= N; i++) {
+    const s = (i / N) * LAP_LENGTH
+    const p = trackPoint(s, offs[i % N])
+    const rx = -Math.sin(p.yaw) * 0.05
+    const rz = Math.cos(p.yaw) * 0.05
+    pos.push(p.x - rx, p.y + 0.075, p.z - rz, p.x + rx, p.y + 0.075, p.z + rz)
+    // Dashes: 1.2 m on, 1.2 m off; nothing on the stadium straight.
+    const on = Math.floor(s / 1.2) % 2 === 0 && Math.abs(offs[i % N]) > 0.15 ? 1 : 0
+    col.push(on, on, on, on, on, on)
+    if (i > 0) idx.push((i - 1) * 2, (i - 1) * 2 + 1, i * 2, (i - 1) * 2 + 1, i * 2 + 1, i * 2)
+  }
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
+  geo.setAttribute('color', new Float32BufferAttribute(col, 3))
+  geo.setIndex(idx)
+  const mesh = new Mesh(geo, new MeshBasicMaterial({ color: '#7fe9ff', vertexColors: true, transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false }))
+  mesh.renderOrder = 1
+  return mesh
 }

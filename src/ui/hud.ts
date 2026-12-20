@@ -1,5 +1,5 @@
 import { HEART, LAPS, RANGE } from '../game/logic/config.ts'
-import { FINISHED, gapToNext, isLap, isPenalty, isRange, lapOf, placeOf, player, type Race, type RaceEvent } from '../game/logic/race.ts'
+import { FINISHED, gapToNext, isLap, isPenalty, isRange, lapOf, nearestAhead, placeOf, player, type Race, type RaceEvent } from '../game/logic/race.ts'
 import { breathFactor, heartSway } from '../game/logic/shooting.ts'
 import { gradeAt, heightAt, LAP_LENGTH, planAt } from '../game/logic/track.ts'
 import type { RaceView } from '../game/render3d/view.ts'
@@ -102,7 +102,10 @@ export class Hud {
   private readonly markerDist: HTMLElement
   private readonly tuck: HTMLElement
   private readonly coach: HTMLElement
-  private readonly ctl: HTMLElement
+  readonly sprintButton: HTMLButtonElement
+  private readonly sprintFill: SVGCircleElement
+  private readonly stickEl: HTMLElement
+  private readonly draft: HTMLElement
   private readonly countdown: HTMLElement
   private readonly banner: HTMLElement
   private readonly scope: HTMLElement
@@ -122,7 +125,8 @@ export class Hud {
   tutorial = false
   private readonly coached = new Set<string>()
   private coachStep = ''
-  private releasedOnDescent = 0
+  private coachTime = 0
+  private sprinted = 0
   private lastStage = -1
   private lastRows = ''
 
@@ -189,7 +193,9 @@ export class Hud {
         <div class="wind" data-testid="wind"></div>
       </div>
       <div class="coach" data-testid="coach" hidden><div class="ghost">${HAND}<i class="ring1"></i><i class="ring2"></i></div><div class="cap"></div></div>
-      <div class="ctl" data-testid="control-hint" hidden><span class="hand">${HAND}</span><b></b></div>
+      <button class="sprint-btn" data-testid="sprint" aria-label="${t('hud.sprint')}"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="45"/><circle class="fill" cx="50" cy="50" r="45"/></svg><svg class="chev" viewBox="0 0 40 30" aria-hidden="true"><path d="M6 24l14-12 14 12M6 14L20 2l14 12"/></svg><b>${t('hud.sprint')}</b></button>
+      <div class="stick" data-testid="stick" hidden><i class="knob"></i></div>
+      <div class="draft" data-testid="draft" hidden><span>»</span>${t('hud.draft')}</div>
       <div class="countdown" data-testid="countdown"></div>
       <button class="pause-button" data-testid="pause-button" aria-label="${t('pause.button')}"><svg viewBox="0 0 18 18"><rect x="3" y="2" width="4" height="14" rx="1"/><rect x="11" y="2" width="4" height="14" rx="1"/></svg></button>`
     const q = <T extends Element>(sel: string) => root.querySelector(sel) as T
@@ -216,7 +222,10 @@ export class Hud {
     this.markerDist = q('.range-marker small')
     this.tuck = q('.tuck')
     this.coach = q('.coach')
-    this.ctl = q('.ctl')
+    this.sprintButton = q('.sprint-btn')
+    this.sprintFill = q('.sprint-btn .fill')
+    this.stickEl = q('.stick')
+    this.draft = q('.draft')
     this.countdown = q('.countdown')
     this.banner = q('.banner')
     this.scope = q('.scope')
@@ -232,10 +241,19 @@ export class Hud {
     this.gauge.setAttribute('stroke-dasharray', `0 999`)
   }
 
+  /** The floating joystick under the left thumb (null hides it); k = knob offset −1 … 1. */
+  stick(at: { x: number; y: number; kx: number; ky: number } | null): void {
+    this.stickEl.hidden = at === null
+    if (!at) return
+    this.stickEl.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`
+    ;(this.stickEl.firstElementChild as HTMLElement).style.transform = `translate(${(at.kx * 40).toFixed(1)}px, ${(at.ky * 40).toFixed(1)}px)`
+  }
+
   reset(): void {
     this.coached.clear()
     this.coachStep = ''
-    this.releasedOnDescent = 0
+    this.coachTime = 0
+    this.sprinted = 0
     this.fx.innerHTML = ''
     this.lastCount = 99
     this.lastStage = -1
@@ -295,7 +313,7 @@ export class Hud {
     // The sight icon wobbles as much as the rifle would at this heart rate (standing): calm = still.
     this.sight.style.setProperty('--wob', `${(heartSway(m.hr) * 3.2).toFixed(2)}px`)
     // Energy: drains in the red zone and with the acid that builds there, refills while calm.
-    const energy = Math.max(0.05, Math.min(1, 1 - Math.max(0, m.hr - HEART.calm) / (HEART.max - HEART.calm) * 0.55 - (m.red / HEART.acidAfter) * 0.4))
+    const energy = race.control.energy
     this.energy.style.width = `${(energy * 100).toFixed(1)}%`
     this.energy.parentElement!.toggleAttribute('data-low', energy < 0.35)
     // Speed gauge.
@@ -436,45 +454,52 @@ export class Hud {
   private updateCoach(race: Race, view: RaceView, scopeOn: boolean, dt: number): void {
     const me = player(race)
     const c = race.control
+    const lap = isLap(me.stage) && race.clock >= 0 && !c.waiting
+    const skiing = (lap || isPenalty(me.stage)) && race.clock >= 0
+    // The SPRINT button: shown while skiing; its ring is the energy; pressed while sprinting.
+    this.sprintButton.hidden = !skiing || race.clock < 0
+    this.sprintButton.toggleAttribute('data-on', c.sprint > 0)
+    this.sprintButton.toggleAttribute('data-empty', c.exhausted)
+    this.sprintFill.setAttribute('stroke-dasharray', `${(c.energy * 2 * Math.PI * 45).toFixed(1)} 999`)
+    // Drafting: a chevron badge over the skier.
+    this.draft.hidden = !(lap && me.drafting)
+    if (!this.draft.hidden) {
+      const a = view.playerAnchor().head
+      this.draft.style.transform = `translate(${a.x.toFixed(1)}px, ${(a.y - 34).toFixed(1)}px)`
+    }
     let step = ''
     if (this.tutorial) {
-      const lap = isLap(me.stage) && race.clock >= 0
-      const descent = lap && gradeAt(me.s) < -0.025
-      if (descent && !c.down) this.releasedOnDescent += dt
-      if (c.waiting) step = 'hold'
-      else if (descent && !this.coached.has('release')) step = this.releasedOnDescent > 0.8 ? '' : 'release'
-      else if (lap && race.clock < 1.5 && !this.coached.has('hold')) step = 'hold'
+      this.coachTime += dt
+      const ahead = lap ? nearestAhead(race, me, me.motion.laneX) : null
+      const climb = lap && gradeAt(me.s) > 0.03
+      if (c.sprint > 0) this.sprinted += dt
+      if (c.waiting) step = 'start'
+      else if (lap && ahead && ahead.gap < 5 && !this.coached.has('steer')) step = 'steer'
+      else if (climb && me.stage === 0 && !this.coached.has('sprint') && this.sprinted < 1.2) step = 'sprint'
+      else if (lap && me.stage === 0 && me.s > LAP_LENGTH - 55 && (c.sprint > 0 || m(me) > 160) && !this.coached.has('ease')) step = 'ease'
       else if (scopeOn && me.stage === 1 && me.range!.bout.shots.length < 2) step = 'shoot'
-      else if (lap && me.stage === 0 && me.s > LAP_LENGTH - 70 && m(me) > HEART.calm && !this.coached.has('calm')) step = 'calm'
-      if (step !== 'release' && this.coachStep === 'release' && this.releasedOnDescent > 0.8) this.coached.add('release')
-      if (this.coachStep && step !== this.coachStep && this.coachStep !== 'release') this.coached.add(this.coachStep)
+      // A step is learnt once it has been done (steer: off the blocked line; sprint: held a while) or shown 6 s.
+      if (this.coachStep === 'steer' && (!ahead || ahead.gap >= 5 || this.coachTime > 6)) this.coached.add('steer')
+      if (this.coachStep === 'sprint' && (this.sprinted >= 1.2 || this.coachTime > 8)) this.coached.add('sprint')
+      if (this.coachStep && step !== this.coachStep && !['steer', 'sprint'].includes(this.coachStep)) this.coached.add(this.coachStep)
     }
     if (step !== this.coachStep) {
       this.coachStep = step
+      this.coachTime = 0
       this.coach.dataset.step = step
-      const caption = step === 'hold' ? t('hint.hold') : step === 'release' ? t('hint.release') : step === 'shoot' ? t('hint.shoot') : step === 'calm' ? t('hint.calm') : ''
+      const caption = step ? t(`hint.${step as 'start' | 'steer' | 'sprint' | 'ease' | 'shoot'}`) : ''
       this.coach.querySelector('.cap')!.textContent = caption
     }
     this.coach.hidden = step === ''
     if (step === 'shoot') {
       const sv = view.scopeView(race)
       if (sv) this.coach.style.transform = `translate(${sv.aim.x.toFixed(1)}px, ${sv.aim.y.toFixed(1)}px)`
-    } else if (step === 'calm') {
-      const box = this.heart.getBoundingClientRect()
-      this.coach.style.transform = `translate(${(box.left + box.width / 2).toFixed(1)}px, ${box.top.toFixed(1)}px)`
+    } else if (step === 'sprint' || step === 'ease') {
+      const box = this.sprintButton.getBoundingClientRect()
+      this.coach.style.transform = `translate(${(box.left + box.width / 2).toFixed(1)}px, ${(box.top - box.height * 0.2).toFixed(1)}px)`
     } else if (step) {
       const a = view.playerAnchor()
-      this.coach.style.transform = `translate(${a.feet.x.toFixed(1)}px, ${(view.portrait ? innerHeight * 0.62 : innerHeight * 0.66).toFixed(1)}px)`
-    }
-    // The control pictogram: first race, while skiing.
-    const skiing = (isLap(me.stage) || isPenalty(me.stage)) && race.clock >= 0 && !c.waiting
-    this.ctl.hidden = !(this.tutorial && skiing)
-    if (!this.ctl.hidden) {
-      const state = c.down ? 'push' : 'glide'
-      if (this.ctl.dataset.state !== state) {
-        this.ctl.dataset.state = state
-        this.ctl.querySelector('b')!.textContent = t(c.down ? 'ctl.push' : 'ctl.glide')
-      }
+      this.coach.style.transform = `translate(${a.feet.x.toFixed(1)}px, ${(view.portrait ? innerHeight * 0.6 : innerHeight * 0.64).toFixed(1)}px)`
     }
   }
 }
