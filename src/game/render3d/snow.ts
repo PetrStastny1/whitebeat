@@ -38,9 +38,9 @@ const SPARKLE = `
 }`
 
 /** Poly Haven snow maps, set once before the materials are made. */
-let SNOW: { col: Texture; nor: Texture } | null = null
-export function setSnowTextures(col: Texture, nor: Texture): void {
-  SNOW = { col, nor }
+let SNOW: { col: Texture; nor: Texture; corduroy: Texture } | null = null
+export function setSnowTextures(col: Texture, nor: Texture, corduroy: Texture): void {
+  SNOW = { col, nor, corduroy }
 }
 
 /** The detail: two tile sizes so the repeat does not read; it fades out with distance (mips would grey it anyway). */
@@ -221,7 +221,24 @@ export function trackSnow(): MeshStandardMaterial {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
-  // The groomed course: the detail at half strength (the corduroy is the main relief).
+  // The groomed course: the detail at half strength (the corduroy is the main relief); the owner's corduroy
+  // picture (wb-corduroy: fine combed lines along the track) multiplies the colour, ~2 m per tile.
   track = snowShader(material, '', 0.5)
+  const base = track.onBeforeCompile
+  track.onBeforeCompile = (shader, renderer) => {
+    base(shader, renderer)
+    shader.uniforms.corduroy = { value: SNOW?.corduroy ?? null }
+    shader.fragmentShader = shader.fragmentShader.replace('uniform sampler2D snowCol;', 'uniform sampler2D snowCol;\nuniform sampler2D corduroy;').replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+{
+  vec2 cuv = vec2(vMapUv.x * ${((TRACK_HALF * 2) / 2).toFixed(2)}, vMapUv.y * ${(TRACK_REPEAT / 2).toFixed(2)});
+  float cl = dot(texture2D(corduroy, cuv).rgb, vec3(0.333));
+  float edge = smoothstep(${(0.5 - 0.35 / (TRACK_HALF * 2)).toFixed(3)}, 0.5, abs(vMapUv.x - 0.5));
+  float cFade = 1.0 - smoothstep(18.0, 60.0, length(cameraPosition - vSnowWorld));
+  diffuseColor.rgb *= mix(1.0, clamp(cl / 0.8, 0.7, 1.12), 0.85 * cFade * (1.0 - edge));
+}`,
+    )
+  }
   return track
 }

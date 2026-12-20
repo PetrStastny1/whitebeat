@@ -27,7 +27,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { LAP_LENGTH } from '../logic/track.ts'
-import { courseFlags, forest, nearFirs, rocks, type Forest } from './forest.ts'
+import { corridor, courseFlags, forest, rocks, type Forest } from './forest.ts'
 import { BOARD_Y, BOARD_Z, MAT_Z, matX, nearTrack, PENALTY, penaltyPoint, RANGE_X, trackPoint } from './layout.ts'
 import type { SceneTextures } from './assets.ts'
 import { sky, treelines } from './scenery.ts'
@@ -94,7 +94,7 @@ export async function loadProps(base: string): Promise<Props> {
 }
 
 export function buildWorld(quality: Quality, textures: SceneTextures, props: Props): World {
-  setSnowTextures(textures.snow, textures['snow-nor'])
+  setSnowTextures(textures.snow, textures['snow-nor'], textures.corduroy)
   const scene = new Scene()
   const time = { value: 0 }
   const wind = { value: 0 }
@@ -120,12 +120,12 @@ export function buildWorld(quality: Quality, textures: SceneTextures, props: Pro
   cam.far = 200
   scene.add(sun, sun.target)
 
-  const skyDome = sky(textures.mountains)
+  const skyDome = sky(textures.backdrop)
   scene.add(skyDome, treelines(textures.treeline, groundHeight))
   scene.add(terrain(quality))
   scene.add(trackRibbon(), penaltyTrack())
   const trees = forest(quality, groundHeight, textures.spruces)
-  scene.add(trees.group, rocks(groundHeight, props.boulder, { rock: textures.rock, rockNor: textures['rock-nor'] }), nearFirs(groundHeight, textures.spruces), courseFlags(time))
+  scene.add(trees.group, rocks(groundHeight, props.boulder, { rock: textures.rock, rockNor: textures['rock-nor'] }), corridor(groundHeight, textures.corridor), courseFlags(time))
   const arena = stadium(time, quality, textures)
   scene.add(arena.group)
   const boards = range(scene)

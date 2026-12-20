@@ -45,6 +45,29 @@
   reference, the track is wider and straighter (no curving corduroy into the stadium), sky a bit hazy above the
   panorama, the scope view is unchanged.
 
+## v3: steering + sprint, forest corridor (branch `athletes`, 2026-12-20)
+
+- **Controls** (Petr: no tapping, no hold/release): the skier runs by itself at a sustainable pace that follows the
+  terrain (tuck downhill). Swipe (default): drag anywhere to move the line across the track; SPRINT button (bottom
+  right, its ring = energy) held = more pace for energy and heart. Joystick (Settings): a floating stick, x steers,
+  up = analogue sprint. Keys A/D/arrows + Space/W; gamepad left stick + A/RT. Rivals on your line block you (bump
+  −4 %), the inside of a curve is shorter, drafting shows a cone behind rivals and a badge; a faint racing line.
+  Running the tank dry: no sprint and a slower cruise until 40 % energy.
+- Sim (`node tools/sim.ts 60`): smart (steers, drafts, inside line, sprints climbs, eases before the range) wins
+  48 % with patient shooting / 32 % naive; sprint-everywhere 12–13 %; cruise and idle 0 %. Unit 18/18.
+- Coach: touch to start → swipe round a rival → hold SPRINT on the first climb → let go before the range → tap on
+  a target.
+- **Look:** a forest corridor of fixed crossed cards (owner's forest-wall and hero spruce) 3–8 m off the track on
+  both sides (fade when edge-on), the stadium backdrop band (mountains + far stadium), grandstand picture cards
+  instead of box stands, the owner's corduroy texture on the track, flags every 10 m on both edges, camera low and
+  close (skier right of centre, ~half the frame), sharpen + vibrance + S-curve, lighter bloom, smooth suit panels,
+  slimmer rifle.
+- Perf (software GL): capture views 71–134 calls / 164–250 k triangles; phone q0 96 / 212 k. Within budgets.
+- Frames: `/mnt/user-data/outputs/whitebeat-v3-1..3.jpg`, `-portrait.jpg`, `-vs-ref.jpg`, `-controls-*.jpg`.
+- Gaps: the course is a short loop, so the reference's long view to a far stadium is approximated by the painted
+  backdrop; tree shadow stripes are lighter than in the reference; the athlete is still a male Mixamo figure in a
+  skating pose; corridor cards can read flat from some angles.
+
 ## Navigation and settings (branch `athletes`, 2026-12-20)
 
 - Title menu (Race, How to play = tutorial replay, Settings, language globe), settings gear and back arrow in the

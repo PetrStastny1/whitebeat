@@ -238,6 +238,18 @@ def main() -> None:
     pair(spruces, 'spruces', (960, 1024), (240, 256))
     crowd = sheet(defringe(src('wb-crowd-sheet.png')), 4, 4, (128, 192), 2, True)
     pair(crowd, 'crowd', (512, 768), (128, 192))
+    # v3 art (owner, AI-generated): the stadium backdrop, forest-wall and hero spruce cards, the grandstand, corduroy.
+    # The backdrop band: the mountains and the far stadium, the sky above and the snowfield below cropped off.
+    back = src('wb-backdrop-stadium.png').convert('RGB')
+    back = back.crop((0, round(back.height * 0.2), back.width, round(back.height * 0.79)))
+    pair(back, 'backdrop', (2048, 448), (512, 112))
+    # The corridor atlas: the forest wall (left half) and the hero spruce (right half), 2:3 each.
+    corridor = Image.new('RGBA', (2048, 1536), (0, 0, 0, 0))
+    corridor.paste(defringe(src('wb-forest-wall-left.png')).resize((1024, 1536), Image.LANCZOS), (0, 0))
+    corridor.paste(defringe(src('wb-hero-spruce.png')).resize((1024, 1536), Image.LANCZOS), (1024, 0))
+    pair(corridor, 'corridor', (1024, 768), (256, 192))
+    pair(defringe(src('wb-grandstand.png')), 'grandstand', (2048, 768), (512, 192))
+    pair(src('wb-corduroy.png').convert('RGB'), 'corduroy', (1024, 1024), (256, 256))
     banners = src('wb-banners.png').convert('RGB')
     W, H = banners.size
     atlas = Image.new('RGB', (1024, 768))

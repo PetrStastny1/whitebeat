@@ -142,6 +142,21 @@ prototype scope. "k potvrzení" = Petr should confirm before v1.
   - Textures stay WebP (no KTX2 encoder here); normals packed RG + roughness B for snow and rock.
 - **Measured:** see STATUS.
 
+## 2026-12-20 — v3: auto-run, steering and sprint; the forest corridor
+
+- **Question:** Petr: hold/release also not fun; chose "auto-run + steering + sprint", joystick as an option. And
+  the graphics still far from the reference (wb-reference.png).
+- **Decisions:**
+  - Logic: player effort follows a pacing target (cruise 0.69, sprint 1.21) like the rivals; energy (drain 9 s at
+    full sprint, faster uphill, refills cruising/tucking/on the mat); exhaustion state; continuous line
+    (±1.35 grooves) moved by drag (steerBy) or rate (keys/stick); a racer on your line within 1.25 m holds you to
+    their speed (bump −4 %); progress along the centre line / (1 − κ·offset) so the inside of curves is shorter.
+    Rivals' paces back to their base (RIVAL_PACE 1.4); the player no longer gets the auto-overtake assist.
+  - Look: the reference is a narrow trail in a forest corridor: fixed crossed cards close to the track (no
+    camera-facing turn), the camera low and close, a crisper grade. The backdrop band's top row (peaks) smeared up
+    into the sky as streaks: the band now fades into the sky gradient instead.
+- **Measured:** see STATUS.
+
 ## Open (for v1)
 
 - Rival pacing is a simple effort profile; the player wins most races with good play (sim: hold+patient 2.2,

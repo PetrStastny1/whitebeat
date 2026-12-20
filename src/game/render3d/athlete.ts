@@ -201,10 +201,10 @@ function racerMaterial(textures: AthleteTextures, look: Look, i: number): MeshSt
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uKit = { value: kit }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float part;\nattribute float tex;\nvarying float vPart;\nvarying float vTex;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvPart = part;\nvTex = tex;')
+      .replace('#include <common>', '#include <common>\nattribute float part;\nattribute float panel;\nattribute float tex;\nvarying float vPart;\nvarying float vPanel;\nvarying float vTex;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvPart = part;\nvPanel = panel;\nvTex = tex;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uKit[7];\nvarying float vPart;\nvarying float vTex;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uKit[7];\nvarying float vPart;\nvarying float vPanel;\nvarying float vTex;')
       .replace(
         '#include <map_fragment>',
         `int part = int(vPart + 0.5);
@@ -212,6 +212,8 @@ vec4 sampledDiffuseColor = texture2D(map, vMapUv);
 // Suit fabric: a faint knit and seams catch the light; the face keeps its texture.
 vec3 kitColour = uKit[0];
 for (int k = 1; k < 7; k++) if (k == part) kitColour = uKit[k];
+// The suit: base → trim → white along the smooth panel value (a thin trim piping where base meets white).
+if (part == 1) kitColour = vPanel < 1.0 ? mix(uKit[1], uKit[2], smoothstep(0.38, 0.62, vPanel)) : mix(uKit[2], uKit[3], smoothstep(1.38, 1.62, vPanel));
 diffuseColor.rgb *= part == 0 ? sampledDiffuseColor.rgb : kitColour;`,
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = part == 0 ? 0.62 : part == 6 ? 0.85 : part >= 4 ? 0.5 : 0.36;')
@@ -311,6 +313,7 @@ function racerGeometry(gltf: GLTF): { geometry: BufferGeometry; bones: string[];
       if (/Spine/.test(bones[best[i]])) torsoX.max = Math.max(torsoX.max, Math.abs(p.x - hipsX))
     }
     const part = new Float32Array(n)
+    const panel = new Float32Array(n)
     const tex = new Float32Array(n)
     for (let i = 0; i < n; i++) {
       const bone = bones[best[i]].replace('mixamorig', '')
@@ -328,10 +331,17 @@ function racerGeometry(gltf: GLTF): { geometry: BufferGeometry; bones: string[];
       else if (/Leg/.test(bone)) c = t < 0.12 ? PART.trim : t < 0.2 ? PART.white : t < 0.5 ? PART.trim : PART.base
       else if (/Spine/.test(bone)) c = Math.abs(pos[i * 3] - hipsX) > torsoX.max * 0.78 ? PART.trim : PART.base
       else c = PART.base
+      // Suit panels: one smooth 'panel' value (0 base, 1 trim, 2 white) interpolated across triangles, so panel
+      // edges are soft lines instead of jagged triangle steps.
+      if (c === PART.base || c === PART.trim || c === PART.white) {
+        panel[i] = c - PART.base
+        c = PART.base
+      }
       part[i] = c
       tex[i] = kind === 'body' ? 1 : 0
     }
     geo.setAttribute('part', new Float32BufferAttribute(part, 1))
+    geo.setAttribute('panel', new Float32BufferAttribute(panel, 1))
     geo.setAttribute('tex', new Float32BufferAttribute(tex, 1))
     geo.setIndex(src.index ? Array.from(src.index.array) : null)
     return geo
@@ -820,10 +830,10 @@ function poleGeometry(): BufferGeometry {
 
 /** A small-bore biathlon rifle along +z (muzzle forward): shaped wooden stock, black action and barrel, diopter sight, magazine, carry harness. */
 function rifleGeometry(): BufferGeometry {
-  const stock = colourise(new BoxGeometry(0.05, 0.1, 0.5).translate(0, -0.02, -0.16), '#7a4a2a')
-  const butt = colourise(new BoxGeometry(0.048, 0.2, 0.1).translate(0, -0.05, -0.44), '#6a3d22')
+  const stock = colourise(new BoxGeometry(0.04, 0.08, 0.5).translate(0, -0.02, -0.16), '#4a2c1a')
+  const butt = colourise(new BoxGeometry(0.04, 0.16, 0.08).translate(0, -0.05, -0.44), '#3d2416')
   const grip = colourise(new BoxGeometry(0.045, 0.1, 0.05).rotateX(0.4).translate(0, -0.1, -0.08), '#6a3d22')
-  const fore = colourise(new BoxGeometry(0.052, 0.06, 0.26).translate(0, -0.005, 0.2), '#7a4a2a')
+  const fore = colourise(new BoxGeometry(0.04, 0.05, 0.26).translate(0, -0.005, 0.2), '#4a2c1a')
   const action = colourise(new BoxGeometry(0.04, 0.05, 0.2).translate(0, 0.045, 0.0), '#1d2027')
   const barrel = colourise(new CylinderGeometry(0.011, 0.012, 0.45, 8).rotateX(Math.PI / 2).translate(0, 0.045, 0.42), '#15171c')
   const rear = colourise(new CylinderGeometry(0.018, 0.018, 0.05, 8).rotateX(Math.PI / 2).translate(0, 0.1, -0.06), '#15171c')

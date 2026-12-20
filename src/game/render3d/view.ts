@@ -547,18 +547,18 @@ export class RaceView {
       fov = portrait ? 60 : 48
       rate = 5
     } else {
-      // Close behind and a little above the skier, the course running on ahead (the reference frame).
+      // Low and close behind the skier, the skier a little right of centre and about half the frame tall, the
+      // course running on ahead between the trees (the reference frame); a gentle bob with the stride.
       const speed = me.motion.v
-      const back = portrait ? 3.6 : 2.05
-      const up = portrait ? 1.95 : 1.3
-      // Look along the track a few metres ahead, so curves open up in front of the skier.
-      const ahead = isLap(me.stage) ? trackPoint(me.s + 9, 0) : null
-      // Portrait is narrow: look mostly along the skier's own heading so the skier stays centred.
-      const straight = root.clone().addScaledVector(fwd, 9)
-      const aim = ahead ? new Vector3(ahead.x, ahead.y, ahead.z).lerp(straight, portrait ? 0.75 : 0) : straight
-      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : 0.55).add(new Vector3(0, up, 0))
-      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.55, 0))
-      fov = (portrait ? 62 : 56) + Math.max(0, speed - 8) * 1.2
+      const back = portrait ? 3.4 : 2.35
+      const up = portrait ? 1.9 : 1.15
+      const ahead = isLap(me.stage) ? trackPoint(me.s + 10, 0) : null
+      const straight = root.clone().addScaledVector(fwd, 10)
+      const aim = ahead ? new Vector3(ahead.x, ahead.y, ahead.z).lerp(straight, portrait ? 0.75 : 0.35) : straight
+      const bob = this.reduceMotion ? 0 : Math.sin(me.stride * Math.PI * 2) * 0.025 * Math.min(1, speed / 6)
+      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : -0.42).add(new Vector3(0, up + bob, 0))
+      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.62, 0)).addScaledVector(right, portrait ? 0 : -0.35)
+      fov = (portrait ? 62 : 56) + Math.max(0, speed - 7) * 0.9
       rate = 8
     }
     const k = this.snapCamera ? 1 : 1 - Math.exp(-dt * rate)
@@ -756,7 +756,7 @@ function racingLine(): Mesh {
   geo.setAttribute('position', new Float32BufferAttribute(pos, 3))
   geo.setAttribute('color', new Float32BufferAttribute(col, 3))
   geo.setIndex(idx)
-  const mesh = new Mesh(geo, new MeshBasicMaterial({ color: '#7fe9ff', vertexColors: true, transparent: true, opacity: 0.35, blending: AdditiveBlending, depthWrite: false }))
+  const mesh = new Mesh(geo, new MeshBasicMaterial({ color: '#7fe9ff', vertexColors: true, transparent: true, opacity: 0.2, blending: AdditiveBlending, depthWrite: false }))
   mesh.renderOrder = 1
   return mesh
 }

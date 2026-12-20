@@ -6,11 +6,11 @@ import { LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, SRGBColorSpace,
  * the full one is fetched afterwards and swapped into the same Texture, so the first frame is not held up.
  */
 
-export const ASSET_NAMES = ['mountains', 'treeline', 'spruces', 'crowd', 'banners', 'athlete', 'athlete-nor', 'snow', 'snow-nor', 'rock', 'rock-nor'] as const
+export const ASSET_NAMES = ['mountains', 'treeline', 'spruces', 'crowd', 'banners', 'athlete', 'athlete-nor', 'snow', 'snow-nor', 'rock', 'rock-nor', 'backdrop', 'corridor', 'grandstand', 'corduroy'] as const
 /** Data maps (normals, roughness): no colour conversion. */
 const LINEAR = new Set<string>(['athlete-nor', 'snow-nor', 'rock-nor'])
 /** Tiling surfaces. */
-const TILED = new Set<string>(['snow', 'snow-nor', 'rock', 'rock-nor'])
+const TILED = new Set<string>(['snow', 'snow-nor', 'rock', 'rock-nor', 'corduroy'])
 export type AssetName = (typeof ASSET_NAMES)[number]
 export type SceneTextures = Record<AssetName, Texture>
 

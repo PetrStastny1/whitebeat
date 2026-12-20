@@ -1,4 +1,5 @@
 import {
+  MeshDepthMaterial,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -72,38 +73,32 @@ const STANDS: StandSpec[] = [
   { x: -40, z: 13, len: 30, rows: 9, yaw: Math.PI * 0.86, roof: true },
 ]
 
-function standGeometry(spec: StandSpec, seats: Matrix4[], density: number, rng: () => number): BufferGeometry[] {
-  const parts: BufferGeometry[] = []
+/** A stand's dark shell behind its picture card: back wall, side walls and roof slab. */
+function standShell(spec: StandSpec): BufferGeometry[] {
   const place = new Matrix4().compose(new Vector3(spec.x, 0, spec.z), new Quaternion().setFromAxisAngle(UP, spec.yaw), new Vector3(1, 1, 1))
-  const rise = 0.48
-  const depth = 0.95
-  for (let r = 0; r < spec.rows; r++) {
-    const h = 0.6 + r * rise
-    const step = new BoxGeometry(spec.len, h, depth).translate(0, h / 2, -r * depth)
-    parts.push(paint(step, r % 2 ? [0.55, 0.58, 0.64] : [0.6, 0.63, 0.69]))
-    for (let k = 0; k < spec.len / 0.62; k++) {
-      if (rng() > density) continue
-      const lx = -spec.len / 2 + 0.35 + k * 0.62 + (rng() - 0.5) * 0.15
-      const m = new Matrix4().compose(new Vector3(lx, h, -r * depth - 0.15), new Quaternion().setFromAxisAngle(UP, (rng() - 0.5) * 0.5), new Vector3(1, 0.9 + rng() * 0.2, 1))
-      seats.push(m.premultiply(place))
-    }
+  const h = (spec.len + 1.4) * (768 / 2048)
+  const d = 5
+  return [
+    paint(new BoxGeometry(spec.len, h * 0.8, 0.3).translate(0, h * 0.4, -d), [0.1, 0.12, 0.17]),
+    paint(new BoxGeometry(0.3, h * 0.75, d).translate(-spec.len / 2, h * 0.375, -d / 2), [0.12, 0.14, 0.2]),
+    paint(new BoxGeometry(0.3, h * 0.75, d).translate(spec.len / 2, h * 0.375, -d / 2), [0.12, 0.14, 0.2]),
+    paint(new BoxGeometry(spec.len + 1.4, 0.25, d + 0.6).translate(0, h * 0.86, -d / 2 + 0.2), [0.85, 0.88, 0.93]),
+  ].map((p) => p.applyMatrix4(place))
+}
+
+/** The grandstand cards (wb-grandstand): the whole picture across each stand's front, alpha-tested, casting shadows. */
+function grandstands(atlas: Texture): Mesh {
+  const parts: BufferGeometry[] = []
+  for (const spec of STANDS) {
+    const w = spec.len + 1.4
+    const h = w * (768 / 2048)
+    const place = new Matrix4().compose(new Vector3(spec.x, 0, spec.z), new Quaternion().setFromAxisAngle(UP, spec.yaw), new Vector3(1, 1, 1))
+    parts.push(new PlaneGeometry(w, h).translate(0, h / 2 - h * 0.04, 0.7).applyMatrix4(place))
   }
-  // Back wall and side walls.
-  const backH = 0.6 + spec.rows * rise + 1.2
-  parts.push(paint(new BoxGeometry(spec.len, backH, 0.3).translate(0, backH / 2, -spec.rows * depth), [0.1, 0.12, 0.17]))
-  for (const sx of [-1, 1]) parts.push(paint(new BoxGeometry(0.3, backH, spec.rows * depth).translate((sx * spec.len) / 2, backH / 2, (-spec.rows * depth) / 2 + depth / 2), [0.1, 0.12, 0.17]))
-  // Blue front board.
-  parts.push(paint(new BoxGeometry(spec.len, 1.0, 0.12).translate(0, 0.5, depth * 0.6), [0.08, 0.2, 0.55]))
-  if (spec.roof) {
-    const y = backH + 2.4
-    parts.push(paint(new BoxGeometry(spec.len + 1.4, 0.3, spec.rows * depth * 0.75).rotateX(-0.1).translate(0, y, -spec.rows * depth * 0.62), [0.2, 0.26, 0.36]))
-    parts.push(paint(new BoxGeometry(spec.len + 1.4, 0.12, spec.rows * depth * 0.75).rotateX(-0.1).translate(0, y + 0.2, -spec.rows * depth * 0.62), [0.95, 0.97, 1]))
-    for (let k = 0; k <= 4; k++) {
-      const lx = -spec.len / 2 + (k * spec.len) / 4
-      parts.push(paint(new BoxGeometry(0.22, y, 0.22).translate(lx, y / 2, -spec.rows * depth), [0.3, 0.33, 0.38]))
-    }
-  }
-  return parts.map((p) => p.applyMatrix4(place))
+  const mesh = new Mesh(mergeGeometries(parts), new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, color: '#e4e9f2', side: DoubleSide }))
+  mesh.customDepthMaterial = new MeshDepthMaterial({ map: atlas, alphaTest: 0.5, side: DoubleSide })
+  mesh.castShadow = true
+  return mesh
 }
 
 /**
@@ -331,13 +326,6 @@ function boards(atlas: Texture): Group {
     frames.push(new BoxGeometry(x1 - x0, 0.95, 0.05).translate((x0 + x1) / 2, 0.5, z))
     faces.push({ a: new Vector3(x0, 0, z), b: new Vector3(x1, 0, z), y: 0.1, h: 0.82, side: 0 })
   }
-  // The stands' front boards.
-  for (const spec of STANDS) {
-    const place = new Matrix4().compose(new Vector3(spec.x, 0, spec.z), new Quaternion().setFromAxisAngle(UP, spec.yaw), new Vector3(1, 1, 1))
-    const a = new Vector3(spec.len / 2, 0, 0.95 * 0.6 + 0.06).applyMatrix4(place)
-    const b = new Vector3(-spec.len / 2, 0, 0.95 * 0.6 + 0.06).applyMatrix4(place)
-    faces.push({ a, b, y: 0.06, h: 0.88, side: 1 })
-  }
   group.add(new Mesh(mergeGeometries(frames), new MeshLambertMaterial({ color: '#16203a' })), bannerBoards(faces, atlas))
   return group
 }
@@ -554,10 +542,12 @@ export function stadium(time: { value: number }, quality: 'high' | 'low', textur
   const rng = seeded(5)
   const seats: Matrix4[] = []
   const parts: BufferGeometry[] = []
-  for (const spec of STANDS) parts.push(...standGeometry(spec, seats, quality === 'high' ? 0.92 : 0.55, rng))
+  // The stands: the owner's grandstand picture (roof, crowd, flags, sponsor boards) on a card per stand, with a
+  // dark box behind it for its back and sides (the old modelled stands read as plain boxes).
+  for (const spec of STANDS) parts.push(...standShell(spec))
   // Fans standing along the fences of the straight.
   for (let x = -40; x < 40; x += 0.75) {
-    if (Math.abs(x) < 7 || rng() < 0.35) continue
+    if (Math.abs(x) < 7 || rng() < (quality === 'high' ? 0.35 : 0.6)) continue
     seats.push(new Matrix4().compose(new Vector3(x + rng() * 0.3, 0, -5.3 - rng() * 1.2), new Quaternion().setFromAxisAngle(UP, (rng() - 0.5) * 0.6), new Vector3(1, 0.92 + rng() * 0.16, 1)))
   }
   const stands = new Mesh(mergeGeometries(parts), new MeshLambertMaterial({ vertexColors: true }) as Material)
@@ -569,6 +559,6 @@ export function stadium(time: { value: number }, quality: 'high' | 'low', textur
     ;[seats[i], seats[j]] = [seats[j], seats[i]]
   }
   const people = crowd(seats, time, textures.crowd)
-  group.add(stands, people, nationalFlags(time), boards(textures.banners), bigScreen(-27, 30, -2.25), lightTowers(), cabins(), gantry())
+  group.add(stands, grandstands(textures.grandstand), people, nationalFlags(time), boards(textures.banners), bigScreen(-27, 30, -2.25), lightTowers(), cabins(), gantry())
   return { group, crowd: people }
 }

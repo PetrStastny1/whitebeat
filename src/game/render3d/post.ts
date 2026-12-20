@@ -88,7 +88,7 @@ export class Post {
       { src: { value: null }, dir: { value: new Vector2() } },
     )
     this.composite = pass(
-      `uniform sampler2D src; uniform sampler2D glowA; uniform sampler2D glowB; uniform float exposure; uniform float scope; uniform float bloomOn; uniform vec2 aspect;
+      `uniform sampler2D src; uniform sampler2D glowA; uniform sampler2D glowB; uniform float exposure; uniform float scope; uniform float bloomOn; uniform vec2 aspect; uniform vec2 texel;
       varying vec2 vUv;
       vec3 wbFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
       vec3 aces(vec3 color) {
@@ -105,12 +105,19 @@ export class Post {
         // The scope's lens: a slight chromatic fringe towards its rim.
         vec2 shift = d * scope * 0.0015;
         vec3 c = vec3(texture2D(src, vUv + shift).r, texture2D(src, vUv).g, texture2D(src, vUv - shift).b);
-        if (bloomOn > 0.5) c += texture2D(glowA, vUv).rgb * 0.55 + texture2D(glowB, vUv).rgb * 0.45;
+        // Sharpen (unsharp mask on the four neighbours): crisp needles, flags and corduroy, like the reference.
+        // (in display range, after the tone curve, so the sun and other HDR highlights cannot ring)
+        vec3 nb = aces(texture2D(src, vUv + vec2(texel.x, 0.0)).rgb) + aces(texture2D(src, vUv - vec2(texel.x, 0.0)).rgb) + aces(texture2D(src, vUv + vec2(0.0, texel.y)).rgb) + aces(texture2D(src, vUv - vec2(0.0, texel.y)).rgb);
+        vec3 sharp = aces(c);
+        if (bloomOn > 0.5) c += texture2D(glowA, vUv).rgb * 0.3 + texture2D(glowB, vUv).rgb * 0.22;
         c = aces(c);
+        c = clamp(c + (sharp - nb * 0.25) * 0.5 * (1.0 - scope), 0.0, 1.0);
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        // Grade: a touch more contrast and colour, cool shadows, warm-white highlights.
-        c = mix(vec3(luma), c, 1.12);
-        c = (c - 0.5) * 1.06 + 0.5;
+        // Grade: vibrance (muted colours gain most), an S-curve for crisp contrast, cool shadows, warm-white highlights.
+        float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        c = mix(vec3(luma), c, 1.1 + 0.22 * (1.0 - sat));
+        c = clamp(c, 0.0, 1.0);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.35);
         c += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.55, luma));
         c += vec3(0.012, 0.006, -0.008) * smoothstep(0.55, 1.0, luma);
         c *= mix(1.0, 1.0 - smoothstep(0.35, 0.95, r) * 0.32, 1.0);
@@ -119,7 +126,7 @@ export class Post {
         c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
         gl_FragColor = vec4(c, 1.0);
       }`,
-      { src: { value: null }, glowA: { value: null }, glowB: { value: null }, exposure: { value: 1 }, scope: { value: 0 }, bloomOn: { value: 1 }, aspect: { value: new Vector2(1, 1) } },
+      { src: { value: null }, glowA: { value: null }, glowB: { value: null }, exposure: { value: 1 }, scope: { value: 0 }, bloomOn: { value: 1 }, aspect: { value: new Vector2(1, 1) }, texel: { value: new Vector2(1, 1) } },
     )
     this.quadScene.add(this.bright)
   }
@@ -133,6 +140,7 @@ export class Post {
     this.e1.setSize(Math.ceil(W / 8), Math.ceil(H / 8))
     this.e2.setSize(Math.ceil(W / 8), Math.ceil(H / 8))
     this.composite.material.uniforms.exposure.value = exposure
+    this.composite.material.uniforms.texel.value.set(1 / W, 1 / H)
     this.composite.material.uniforms.aspect.value.set(W / Math.max(W, H), H / Math.max(W, H)).multiplyScalar(1.4)
   }
 

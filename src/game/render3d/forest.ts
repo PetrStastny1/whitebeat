@@ -129,9 +129,9 @@ export function forest(quality: 'high' | 'low', groundHeight: (x: number, z: num
     if (x > -18 && x < 50 && z > -32 && z < -6) continue
     if (x > -60 && x < -14 && z > 2 && z < 34) continue
     const d = nearTrack(x, z).d
-    if (d < 8.2) continue
-    // A dense wall along the track, thinning a little into the distance.
-    const keep = d < 14 ? 0.3 : d < 26 ? 0.6 : d < 70 ? 0.7 : 0.45
+    if (d < 13) continue
+    // A dense wall behind the corridor, thinning a little into the distance.
+    const keep = d < 26 ? 0.65 : d < 70 ? 0.7 : 0.45
     if (rng() > keep) continue
     const s = 0.95 + rng() * 0.55 + (d > 30 ? 0.2 : 0)
     // The spruce cards are 0.625 as wide as tall; a tree is ~12 m tall at scale 1.
@@ -285,51 +285,72 @@ export function rocks(groundHeight: (x: number, z: number) => number, boulder: B
 }
 
 /**
- * Young spruces right by the track with real volume: three crossed cards per tree (fixed in the world, 60° apart)
- * from the spruce atlas, so walking past them shows parallax instead of a card turning to the camera; they cast
- * their silhouettes. Chunked along the course so the frustum culls them. The camera-facing forest stays behind.
- * (The Poly Haven fir sapling was tried here: its 157 k triangles of needles decimated to a budget of ~2 k read
- * as bare twigs; LOG "Athletes".)
+ * The forest corridor along the course (the reference's narrow trail through big snowy spruces): crossed pairs of
+ * fixed cards from the corridor atlas (wb-forest-wall-left, a spruce cluster on a rocky bank, mirrored on the right;
+ * wb-hero-spruce, one big tree), 3–8 m from the track edge on both sides. One card of each pair faces back down the
+ * track (the chase camera sees it square on), the other faces the track (it fills in as you pass); neither turns
+ * with the camera. An opening is left towards the stadium. Chunked along the course so the frustum culls them;
+ * they cast the tree shadows that stripe the track.
  */
-export function nearFirs(groundHeight: (x: number, z: number) => number, atlas: Texture): Group {
-  const cards: BufferGeometry[] = []
-  for (let k = 0; k < 3; k++) cards.push(new PlaneGeometry(0.625, 1).translate(0, 0.5, 0).rotateY((k * Math.PI) / 3))
-  const geo = mergeGeometries(cards)
-  const material = new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, alphaToCoverage: true, color: '#d3dbe6', side: DoubleSide })
-  material.customProgramCacheKey = () => 'cross-cards'
+export function corridor(groundHeight: (x: number, z: number) => number, atlas: Texture): Group {
+  const rng = seeded(47)
+  const chunks = new Map<number, { pos: number[]; uv: number[]; idx: number[] }>()
+  const quad = (s: number, cx: number, cy: number, cz: number, yaw: number, w: number, h: number, u0: number, u1: number): void => {
+    const k = Math.floor(s / 40)
+    if (!chunks.has(k)) chunks.set(k, { pos: [], uv: [], idx: [] })
+    const c = chunks.get(k)!
+    const base = c.pos.length / 3
+    const ax = Math.cos(yaw) * (w / 2)
+    const az = -Math.sin(yaw) * (w / 2)
+    c.pos.push(cx - ax, cy, cz - az, cx + ax, cy, cz + az, cx - ax, cy + h, cz - az, cx + ax, cy + h, cz + az)
+    c.uv.push(u0, 0, u1, 0, u0, 1, u1, 1)
+    c.idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2)
+  }
+  for (const side of [-1, 1]) {
+    for (let s = 24; s < 276; s += 3.2 + rng() * 3.2) {
+      const p = trackPoint(s, 0)
+      // An opening on the right towards the stadium on the last climb.
+      if (side === 1 && s > 236 && s < 262) continue
+      const dirX = Math.cos(p.yaw)
+      const dirZ = Math.sin(p.yaw)
+      const rx = -dirZ
+      const rz = dirX
+      const hero = rng() < 0.45
+      const d = TRACK_EDGE + (hero ? 2.2 + rng() * 3 : 3.2 + rng() * 5)
+      const x = p.x + rx * side * d
+      const z = p.z + rz * side * d
+      if (inStadium(x, z)) continue
+      const y = groundHeight(x, z) - 0.4
+      const h = hero ? 7 + rng() * 5 : 9 + rng() * 5
+      const w = h * (2 / 3)
+      // Left half of the atlas: the forest wall (mirrored on the right so its bank faces the track); right: the hero.
+      const [u0, u1] = hero ? (rng() < 0.5 ? [0.5, 1] : [1, 0.5]) : side < 0 ? [0, 0.5] : [0.5, 0]
+      const back = Math.atan2(-dirX, -dirZ) + (rng() - 0.5) * 0.3
+      const inward = Math.atan2(-rx * side, -rz * side)
+      quad(s, x, y, z, back, w, h, u0, u1)
+      quad(s, x, y, z, inward, w * 0.85, h, u0, u1)
+    }
+  }
+  const material = new MeshBasicMaterial({ map: atlas, alphaTest: 0.5, alphaToCoverage: true, color: '#d6dde8', side: DoubleSide })
+  // A card seen edge-on would smear its picture into streaks: it fades out below ~15° to the view.
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float variant;')
-      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((mod(variant, 3.0) + vMapUv.x) / 3.0, (1.0 - floor(variant / 3.0) + vMapUv.y) / 2.0);')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCardN;\nvarying vec3 vCardP;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvCardN = normalize(mat3(modelMatrix) * normal);\nvCardP = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCardN;\nvarying vec3 vCardP;')
+      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= smoothstep(0.16, 0.34, abs(dot(normalize(cameraPosition - vCardP), normalize(vCardN))));\n#include <alphatest_fragment>')
   }
   const depth = new MeshDepthMaterial({ map: atlas, alphaTest: 0.5, side: DoubleSide })
-  depth.onBeforeCompile = material.onBeforeCompile
-  depth.customProgramCacheKey = () => 'cross-cards-depth'
-  const rng = seeded(43)
-  const placed: { s: number; m: Matrix4; v: number }[] = []
-  for (let s = 36; s < 270; s += 3 + rng() * 5) {
-    const p = trackPoint(s, 0)
-    const side = rng() < 0.5 ? -1 : 1
-    const d = 6.2 + rng() * 2.6
-    const x = p.x - Math.sin(p.yaw) * side * d
-    const z = p.z + Math.cos(p.yaw) * side * d
-    if (inStadium(x, z)) continue
-    const h = 2.6 + rng() * 3.4
-    placed.push({ s, v: Math.floor(rng() * 6), m: new Matrix4().compose(new Vector3(x, groundHeight(x, z) - 0.15, z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), rng() * 6.28), new Vector3(h, h, h)) })
-  }
   const group = new Group()
-  const byChunk = new Map<number, typeof placed>()
-  for (const p of placed) {
-    const k = Math.floor(p.s / 45)
-    if (!byChunk.has(k)) byChunk.set(k, [])
-    byChunk.get(k)!.push(p)
-  }
-  for (const list of byChunk.values()) {
-    const g = geo.clone()
-    g.setAttribute('variant', new InstancedBufferAttribute(new Float32Array(list.map((p) => p.v)), 1))
-    const mesh = new InstancedMesh(g, material, list.length)
-    list.forEach((p, i) => mesh.setMatrixAt(i, p.m))
-    mesh.computeBoundingSphere()
+  for (const c of chunks.values()) {
+    const geo = new BufferGeometry()
+    geo.setAttribute('position', new Float32BufferAttribute(c.pos, 3))
+    geo.setAttribute('uv', new Float32BufferAttribute(c.uv, 2))
+    geo.setIndex(c.idx)
+    geo.computeVertexNormals()
+    geo.computeBoundingSphere()
+    const mesh = new Mesh(geo, material)
     mesh.customDepthMaterial = depth
     mesh.castShadow = true
     group.add(mesh)
@@ -337,18 +358,21 @@ export function nearFirs(groundHeight: (x: number, z: number) => number, atlas: 
   return group
 }
 
-/** Red course flags (a few blue ones) on thin poles along both track edges, waving in one draw call. */
+/** Track edge from the centre line (TRACK_HALF in snow.ts). */
+const TRACK_EDGE = 4.4
+
+/** Red course flags (a few blue ones) on thin poles along both track edges every 10 m, waving in one draw call. */
 export function courseFlags(time: { value: number }): Group {
   const parts: BufferGeometry[] = []
   const poles: BufferGeometry[] = []
   const rng = seeded(23)
-  let k = 0
-  for (let s = 4; s < LAP_LENGTH; s += 9.5) {
-    // Skip the stadium straight (it has fences and banners) but keep the approach.
+  for (let f = 0; f < Math.floor(LAP_LENGTH / 5); f++) {
+    // Both edges: a flag every 10 m on each side, staggered by 5 m; none on the stadium straight (it has boards).
+    const s = 4 + f * 5
     const p = trackPoint(s, 0)
     if (Math.abs(p.z) < 6 && p.x > -26 && p.x < 40) continue
-    const side = k++ % 2 ? 1 : -1
-    const d = 4.9 + rng() * 0.5
+    const side = f % 2 ? 1 : -1
+    const d = 4.75 + rng() * 0.3
     const x = p.x - Math.sin(p.yaw) * side * d
     const z = p.z + Math.cos(p.yaw) * side * d
     const y = p.y
