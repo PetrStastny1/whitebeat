@@ -34,3 +34,4 @@ dist-ssr
 .worktrees/
 .env
 /test-results/
+test-results/

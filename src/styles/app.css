@@ -229,6 +229,8 @@ button {
   width: 100%;
   height: 100%;
   overflow: visible;
+  /* A navy halo so the white ring reads on white snow. */
+  filter: drop-shadow(0 0 1.5px var(--navy-deep)) drop-shadow(0 0 4px rgba(15, 29, 54, 0.35));
 }
 .ring .target {
   fill: none;
@@ -266,7 +268,7 @@ button {
   font-weight: 900;
   font-size: var(--text-m);
   color: var(--white);
-  text-shadow: var(--text-shadow);
+  text-shadow: 0 2px 0 var(--navy-deep), 0 0 8px rgba(15, 29, 54, 0.55);
   white-space: nowrap;
   animation: rise 0.7s ease-out forwards;
   translate: -50% 0;
@@ -331,6 +333,7 @@ button {
 
 /* Touch hints: a hand that shows tap, hold or hold-and-release, with a short caption. */
 .hint {
+  z-index: 3;
   position: absolute;
   left: 50%;
   bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
@@ -447,7 +450,8 @@ button {
   font-size: var(--text-xxl);
   font-weight: 900;
   color: var(--white);
-  text-shadow: 0 4px 0 var(--navy-deep), 0 10px 30px rgba(0, 0, 0, 0.3);
+  text-shadow: 0 4px 0 var(--navy-deep), 0 0 3px var(--navy-deep), 0 10px 30px rgba(0, 0, 0, 0.3);
+  -webkit-text-stroke: 2px var(--navy-deep);
 }
 .countdown span {
   animation: count 1s ease-out forwards;
@@ -837,7 +841,12 @@ button {
 }
 .row .pips i[data-hit] {
   background: var(--white);
-  border-color: var(--ink-soft);
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--frost);
+}
+/* A miss: the disc stays black, crossed in red (shape as well as colour). */
+.row .pips i:not([data-hit]) {
+  background-image: linear-gradient(45deg, transparent 42%, var(--race-red) 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, var(--race-red) 42% 58%, transparent 58%);
 }
 .row .pips .gap {
   width: 8px;

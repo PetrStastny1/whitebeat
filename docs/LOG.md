@@ -1,0 +1,66 @@
+# Decisions
+
+Prototype decisions taken without Petr (rules: "Rozhodování bez Petra"). None is hard to reverse; all are
+prototype scope. "k potvrzení" = Petr should confirm before v1.
+
+## 2026-12-20 — Skiing control: hold to ski, rhythm taps as the bonus (kill criterion 1)
+
+- **Question:** constant rhythm tapping, or hold-to-ski with rhythm bonus taps?
+- **Measured** (`npm run sim -- 16`, human-like thumb: taps 90 ms, timing SD 45 ms, 4 % lapses, 16 seeds):
+  rhythm on every stride 77 taps/min, ~1.3 taps/s for 103 s of skiing, place 1.1; hold with rhythm taps only on
+  the climbs and the final sprint (hybrid) 46 taps/min, place 1.5; hold only 7 taps/min, place 2.2; mashing
+  279 taps/min, place 5.0 (worst of all who move). Rhythm is 11 % faster than holding on the skis.
+- **Decision:** one control that does both. Holding the finger skis by itself (auto stride at 66 % push,
+  automatic tuck on descents); a press on the closing ring is a push judged early / good / perfect, and a run
+  of perfect pushes builds a bonus (+6 % per push, up to +24 %). Mashing never pays (presses in the first
+  36 % of the ring are slips that cost heart rate). The HUD teaches tap first, then hold on the first descent.
+- **Why:** criterion 1 says "fun, not tedious": holding keeps the tap count near zero for anyone, rhythm is a
+  skill bonus worth ~1 place, and the critic's limits hold (≤ 2 taps/s, a miss in rhythm only slows, desktop
+  can hold a key). **k potvrzení** by playing: whether the rhythm bonus feels worth tapping.
+
+## 2026-12-20 — Mass start instead of an interval sprint
+
+- Real sprints start at intervals; the prototype starts all six together, the player at the back of a staggered
+  grid, so drafting and overtaking happen on screen. Places are finish order. Ghost/interval start can return
+  in v1's "Sprint" format.
+
+## 2026-12-20 — Nobody is ever held up
+
+- First version blocked a faster skier behind a slower one in the same groove. With three grooves and five
+  rivals the player was boxed for most of lap 1 (sim: lap 43 s). Now there is no blocking: drafting stays
+  (5 % speed, 28 % less heart load within 0.9–7.5 m behind in a groove) and an assist steps the skier into a
+  free groove when closing in. Swipes / A,D still change grooves by hand.
+
+## 2026-12-20 — Shooting: press = hold the breath, release = fire, drag = sight correction
+
+- The brief said "tap to fire"; the design said "hold = breath, release = fire". Both work: a quick tap fires
+  at once, a hold calms the sway for ~3.6 s (then it grows again). Dragging while holding moves the sight
+  (kept between targets like sight clicks) to correct for wind. The rifle settles on the next target by itself
+  (no aiming from target to target on a phone).
+- Prone sway is 0.32 of standing (spec said half); with half, a first-timer's quick tap hit only 28 % at
+  150 bpm, too harsh for "the first bout goes clean". Now 80 % (patient 100 %); standing quick taps hit ~20 %
+  (patient 100 % at ≤ 150 bpm, 74 % at 170). The difference teaches "calm down" in the second bout.
+- The heartbeat kicks the sight; each beat also flashes the scope rim, so the cause is visible without sound.
+- Targets are round discs on a white plate; a hit flips a white flap over the disc. No figures behind the berm.
+
+## 2026-12-20 — Visual approach
+
+- Stylised low-poly 3D in the browser, no post-processing chain: ACES tone mapping, one shadow-casting sun
+  (1024 map following the player), cold hemisphere fill for blue shadows, a sky shader with a warm horizon at
+  the sun, sprite sun glow, snow sparkle in the snow shader, groomed track ribbon with three groove pairs and
+  corduroy, instanced spruces (near ones cast shadows), faceted mountains, GPU snowfall, CPU spray/breath pool.
+- Athlete: Quaternius CC0 humanoid (the same processed file as Homeward Flock's shepherd), recoloured, posed
+  procedurally (no CC0 skiing or shooting animation exists). The file's feet are IK targets, so ankles are
+  placed by hand from the shin each frame.
+- Spectators are the same model baked into static posed meshes (three instanced looks, no shadows).
+
+## 2026-12-20 — Range layout and transitions
+
+- The range lies just past the arch (mats at x = 6.4 …), the penalty oval south-west of it. Jumps in the logic
+  path (lap end → mat, penalty end → lap start) glide out over ~0.5 s instead of teleporting.
+
+## Open (for v1)
+
+- Rival pacing is a simple effort profile; the player wins most races with good play (sim: hold+patient 2.2,
+  rhythm+patient 1.1). Needs tuning per difficulty.
+- The approach to the range uses a quadratic curve and rivals can overlap on the mats' approach.

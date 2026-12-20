@@ -280,7 +280,8 @@ export class RaceView {
     const wind = me.range ? me.range.bout.wind : race.standingWind * 0.4
     this.snow.uniforms.wind.value = wind
     this.world.wind.value = wind
-    for (const f of this.windFlags) f.rotation.set(0, (wind >= 0 ? Math.PI : 0) + Math.sin(this.time * 3 + f.position.z) * 0.15, 0)
+    // Range wind flags stream with the wind (shots drift to the shooter's right, world -x, when it is positive) and hang in a calm.
+    for (const f of this.windFlags) f.rotation.set(0, (wind >= 0 ? Math.PI : 0) + Math.sin(this.time * 3 + f.position.z) * 0.15, wind === 0 ? -1.3 : -0.25 + 0.15 * Math.min(2, Math.abs(wind)), 'YXZ')
   }
 
   private poseOf(r: Racer, v: Visual, race: Race): Pose {
