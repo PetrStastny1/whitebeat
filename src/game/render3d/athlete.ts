@@ -1,4 +1,5 @@
 import {
+  AnimationClip,
   AnimationMixer,
   type AnimationAction,
   LoopOnce,
@@ -51,12 +52,21 @@ export const ATHLETE_HEIGHT = 1.78
 export interface AthleteModels {
   racer: GLTF
   lod: GLTF
+  /** The photoreal Meshy athlete (Mixamo skeleton, one textured mesh); borrows the racer's clips. */
+  real?: GLTF
+  /** The photoreal Meshy rifle (any orientation; laid along +z by rifleFromModel). */
+  rifle?: GLTF
 }
 
 export async function loadAthlete(base: string): Promise<AthleteModels> {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
-  const [racer, lod] = await Promise.all([loader.loadAsync(`${base}models/racer.glb`), loader.loadAsync(`${base}models/athlete.glb`)])
-  return { racer, lod }
+  const [racer, lod, real] = await Promise.all([
+    loader.loadAsync(`${base}models/racer.glb`),
+    loader.loadAsync(`${base}models/athlete.glb`),
+    loader.loadAsync(`${base}models/athlete-real.glb`).catch(() => undefined),
+  ])
+  const rifle = await loader.loadAsync(`${base}models/rifle.glb`).catch(() => undefined)
+  return { racer, lod, real, rifle }
 }
 
 export type BoneName =
@@ -135,7 +145,9 @@ export interface GearFit {
 
 /** One body type, prepared once: the glTF, the scale to athlete height, the bone names, gear fit. */
 interface BodySpec {
-  kind: 'racer' | 'lod'
+  kind: 'racer' | 'lod' | 'real'
+  /** Clips borrowed from another body with the same bone names (the real athlete plays the racer's). */
+  clips?: AnimationClip[]
   gltf: GLTF
   names: Record<BoneName, string>
   scale: number
@@ -156,6 +168,7 @@ export class AthleteKit {
   readonly equipment: Equipment
   readonly racer: BodySpec
   readonly lod: BodySpec
+  readonly real: BodySpec | null
   private readonly textures: AthleteTextures
 
   constructor(models: AthleteModels, capacity: number, textures: AthleteTextures) {
@@ -163,22 +176,23 @@ export class AthleteKit {
     const lodNames = Object.fromEntries(BONES.map((b) => [b, b])) as Record<BoneName, string>
     this.lod = { kind: 'lod', gltf: models.lod, names: lodNames, scale: 1, fit: { headTop: 0, bib: { y: 0.11, front: 0.135, back: 0.15 } }, material: athleteMaterial() }
     this.racer = { kind: 'racer', gltf: models.racer, names: MIXAMO, scale: 1, fit: { headTop: 0, bib: { y: 0.02, front: 0.13, back: 0.125 } }, shared: racerGeometry(models.racer) }
-    for (const spec of [this.racer, this.lod]) {
+    this.real = models.real ? { kind: 'real', gltf: models.real, names: MIXAMO, scale: 1, fit: { headTop: 0, bib: { y: 0.02, front: 0.13, back: 0.125 } }, clips: realClips(models.racer, models.real) } : null
+    for (const spec of [this.racer, this.lod, ...(this.real ? [this.real] : [])]) {
       const probe = new Rig(spec, LOOKS[0], 0, this.material(spec, LOOKS[0], 0))
       const box = new Box3().setFromObject(probe.model, true)
       spec.scale = ATHLETE_HEIGHT / (box.max.y - box.min.y)
       spec.fit.headTop = (box.max.y - probe.at('Head').y) * spec.scale
     }
-    this.equipment = new Equipment(capacity)
+    this.equipment = new Equipment(capacity, models.rifle ? rifleFromModel(models.rifle) : null)
   }
 
   private material(spec: BodySpec, look: Look, i: number): Material {
-    return spec.kind === 'lod' ? spec.material! : racerMaterial(this.textures, look, i)
+    return spec.kind === 'lod' ? spec.material! : spec.kind === 'real' ? realMaterial(spec.gltf, look) : racerMaterial(this.textures, look, i)
   }
 
-  /** A skinned copy in a look: the Mixamo racer, or the low-poly LOD. */
+  /** A skinned copy in a look: the photoreal athlete (when loaded), the Mixamo racer, or the low-poly LOD. */
   rig(look: Look, i: number, kind: 'racer' | 'lod' = 'racer'): Rig {
-    const spec = kind === 'racer' ? this.racer : this.lod
+    const spec = kind === 'racer' ? (this.real ?? this.racer) : this.lod
     return new Rig(spec, look, i, this.material(spec, look, i))
   }
 }
@@ -221,6 +235,67 @@ diffuseColor.rgb *= part == 0 ? sampledDiffuseColor.rgb : kitColour;`,
       .replace(
         '#include <opaque_fragment>',
         `outgoingLight += vec3(0.85, 0.92, 1.0) * 0.2 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+#include <opaque_fragment>`,
+      )
+  }
+  return material
+}
+
+/**
+ * The racer's clips for the real athlete: the same Mixamo bone names, so the rotation tracks carry over as they are;
+ * the hips' position track is scaled from the racer's proportions to the real athlete's (other position tracks dropped).
+ */
+function realClips(racer: GLTF, real: GLTF): AnimationClip[] {
+  const hips = (g: GLTF) => g.scene.getObjectByName(MIXAMO.Hips)!.position.length()
+  const k = hips(real) / Math.max(1e-6, hips(racer))
+  return racer.animations.map((clip) => {
+    const c = clip.clone()
+    c.tracks = c.tracks.filter((t) => !t.name.endsWith('.position') || t.name === `${MIXAMO.Hips}.position`)
+    for (const t of c.tracks) if (t.name.endsWith('.position')) for (let j = 0; j < t.values.length; j++) t.values[j]! *= k
+    return c
+  })
+}
+
+/**
+ * The real athlete's material: its own photo texture, lycra that shines and skin that does not, a cold rim of snow
+ * light; the kit recoloured per team (the navy of the texture becomes the suit colour, its red the trim colour).
+ */
+function realMaterial(gltf: GLTF, look: Look): MeshStandardMaterial {
+  let map: Texture | null = null
+  gltf.scene.traverse((o) => {
+    const m = (o as SkinnedMesh).material as MeshStandardMaterial | undefined
+    if (!map && m && 'map' in m && m.map) map = m.map
+  })
+  const material = new MeshStandardMaterial({ map, roughness: 0.5, metalness: 0 })
+  const suit = new Color(look.suit), trim = new Color(look.trim)
+  const key = `real-${look.suit}-${look.trim}`
+  material.customProgramCacheKey = () => key
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSuit = { value: suit }
+    shader.uniforms.uTrim = { value: trim }
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uSuit;\nuniform vec3 uTrim;\nfloat vFabric;')
+      .replace(
+        '#include <map_fragment>',
+        `vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+vec3 c = sampledDiffuseColor.rgb;
+float lum = dot(c, vec3(0.299, 0.587, 0.114));
+// navy panels: blue clearly above red and green
+float navy = smoothstep(0.02, 0.06, c.b - max(c.r, c.g));
+// red panels: red far above green and blue (skin keeps a lot of green, so it stays)
+float red = smoothstep(0.12, 0.25, c.r - max(c.g, c.b) * 1.6);
+// typical linear colours of the texture's navy and red panels
+vec3 navyRef = vec3(0.010, 0.017, 0.10), redRef = vec3(0.58, 0.007, 0.013);
+vec3 recol = c;
+recol = mix(recol, uSuit * (lum / dot(navyRef, vec3(0.299, 0.587, 0.114))), navy);
+recol = mix(recol, uTrim * (lum / dot(redRef, vec3(0.299, 0.587, 0.114))), red);
+vFabric = max(navy, red);
+diffuseColor.rgb *= recol;`,
+      )
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.62, 0.34, vFabric);')
+      .replace(
+        '#include <opaque_fragment>',
+        `outgoingLight += vec3(0.85, 0.92, 1.0) * 0.16 * pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
 #include <opaque_fragment>`,
       )
   }
@@ -466,7 +541,7 @@ export class Rig {
   readonly holder = new Group()
   readonly mesh: SkinnedMesh
   readonly bones = new Map<BoneName, Bone>()
-  readonly kind: 'racer' | 'lod'
+  readonly kind: 'racer' | 'lod' | 'real'
   readonly fit: GearFit
   private readonly restLocal = new Map<BoneName, Quaternion>()
   private readonly restWorld = new Map<BoneName, Quaternion>()
@@ -503,7 +578,10 @@ export class Rig {
       if (o instanceof SkinnedMesh) skinned.push(o)
     })
     const first = skinned[0]
-    if (spec.shared) {
+    if (spec.kind === 'real') {
+      this.mesh = first
+      this.mesh.material = material
+    } else if (spec.shared) {
       const byName = new Map<string, Bone>()
       model.traverse((o) => {
         if (o instanceof Bone) byName.set(o.name, o)
@@ -519,11 +597,12 @@ export class Rig {
       first.parent!.add(this.mesh)
       this.mesh.bind(first.skeleton, first.bindMatrix)
     }
-    for (const s of skinned) s.removeFromParent()
+    for (const s of skinned) if (s !== this.mesh) s.removeFromParent()
     this.mesh.frustumCulled = false
     this.mesh.castShadow = true
     // Rest = the idle clip's first frame (arms down, relaxed).
-    const idle = gltf.animations.find((a) => a.name === 'idle')
+    const clips = spec.clips ?? gltf.animations
+    const idle = clips.find((a) => a.name === 'idle')
     if (idle) {
       // Sample the first frame, then keep it as the bones' own values (stopping the mixer restores the bind pose).
       const mixer = new AnimationMixer(model)
@@ -569,9 +648,9 @@ export class Rig {
         this.ankle[side] = foot.sub(shin)
       }
     }
-    if (spec.kind === 'racer') {
+    if (spec.kind !== 'lod') {
       this.mixer = new AnimationMixer(model)
-      for (const clip of gltf.animations) {
+      for (const clip of clips) {
         const action = this.mixer.clipAction(clip)
         if (clip.name === 'proneFire') {
           action.setLoop(LoopOnce, 1)
@@ -757,11 +836,11 @@ export class Equipment {
   readonly bibs: InstancedMesh
   private readonly m = new Matrix4()
 
-  constructor(capacity: number) {
+  constructor(capacity: number, rifle: { geometry: BufferGeometry; material: Material } | null = null) {
     const gear = new MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.1 })
     this.skis = new InstancedMesh(skiGeometry(), gear, capacity * 2)
     this.poles = new InstancedMesh(poleGeometry(), gear, capacity * 2)
-    this.rifles = new InstancedMesh(rifleGeometry(), gear, capacity)
+    this.rifles = rifle ? new InstancedMesh(rifle.geometry, rifle.material, capacity) : new InstancedMesh(rifleGeometry(), gear, capacity)
     this.hats = new InstancedMesh(hatGeometry(), new MeshStandardMaterial({ roughness: 0.8 }), capacity)
     this.goggles = new InstancedMesh(goggleGeometry(), new MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.5 }), capacity)
     this.bibs = new InstancedMesh(bibGeometry(), bibMaterial(), capacity * 2)
@@ -811,12 +890,14 @@ function colourise(geo: BufferGeometry, colour: string): BufferGeometry {
 
 /** A skating ski along +z, binding at the origin: tapered, yellow top with a black side wall, tip curled up. */
 function skiGeometry(): BufferGeometry {
-  const body = colourise(new BoxGeometry(0.046, 0.02, 1.62).translate(0, 0, 0.05), '#1a1c22')
-  const top = colourise(new BoxGeometry(0.04, 0.006, 1.5).translate(0, 0.012, 0.05), '#f0d000')
-  const tip = colourise(new BoxGeometry(0.044, 0.018, 0.16).rotateX(-0.55).translate(0, 0.04, 0.9), '#1a1c22')
-  const tail = colourise(new BoxGeometry(0.044, 0.018, 0.06).rotateX(0.25).translate(0, 0.008, -0.79), '#1a1c22')
-  const binding = colourise(new BoxGeometry(0.06, 0.035, 0.2).translate(0, 0.03, 0), '#2b2f38')
-  return mergeGeometries([body, top, tip, tail, binding])
+  // a thin skate ski: black side walls, a white top sheet with a red stripe, a low black binding
+  const body = colourise(new BoxGeometry(0.042, 0.016, 1.66).translate(0, 0, 0.05), '#121317')
+  const top = colourise(new BoxGeometry(0.036, 0.004, 1.56).translate(0, 0.009, 0.05), '#e8eaee')
+  const stripe = colourise(new BoxGeometry(0.012, 0.0045, 1.2).translate(0, 0.0095, 0.1), '#c8102e')
+  const tip = colourise(new BoxGeometry(0.04, 0.014, 0.14).rotateX(-0.5).translate(0, 0.034, 0.92), '#121317')
+  const tail = colourise(new BoxGeometry(0.04, 0.014, 0.06).rotateX(0.2).translate(0, 0.006, -0.8), '#121317')
+  const binding = colourise(new BoxGeometry(0.05, 0.022, 0.16).translate(0, 0.02, 0), '#1c1f26')
+  return mergeGeometries([body, top, stripe, tip, tail, binding])
 }
 
 /** A pole along +y from the tip (origin) up to the grip at 1: red and black carbon, grip and strap, small basket. */
@@ -826,6 +907,53 @@ function poleGeometry(): BufferGeometry {
   const grip = colourise(new CylinderGeometry(0.017, 0.015, 0.11, 6).translate(0, 0.96, 0), '#0d0f14')
   const basket = colourise(new CylinderGeometry(0.035, 0.02, 0.025, 6).translate(0, 0.06, 0), '#0d0f14')
   return mergeGeometries([shaft, upper, grip, basket])
+}
+
+/**
+ * The Meshy rifle laid out like the hand-built one: along +z with the muzzle forward, 1.13 m long from the butt at
+ * z −0.48 to the muzzle at +0.65, centred across. The stock end is the end whose cross-section is taller.
+ */
+function rifleFromModel(gltf: GLTF): { geometry: BufferGeometry; material: Material } {
+  gltf.scene.updateMatrixWorld(true)
+  const parts: BufferGeometry[] = []
+  let map: Texture | null = null
+  gltf.scene.traverse((o) => {
+    const mesh = o as SkinnedMesh
+    if (!(mesh as { isMesh?: boolean }).isMesh) return
+    const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld)
+    for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name)
+    parts.push(g.index ? g.toNonIndexed() : g)
+    const m = mesh.material as MeshStandardMaterial
+    if (!map && m.map) map = m.map
+  })
+  const geometry = mergeGeometries(parts)!
+  geometry.computeBoundingBox()
+  const size = geometry.boundingBox!.getSize(new Vector3())
+  // the longest axis becomes z
+  if (size.x >= size.y && size.x >= size.z) geometry.rotateY(Math.PI / 2)
+  else if (size.y >= size.x && size.y >= size.z) geometry.rotateX(Math.PI / 2)
+  geometry.computeBoundingBox()
+  const box = geometry.boundingBox!
+  // which end is the stock: the taller cross-section in the last tenth
+  const pos = geometry.getAttribute('position')
+  const len = box.max.z - box.min.z
+  const span = (lo: number, hi: number) => {
+    let a = Infinity, b = -Infinity
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i)
+      if (z < lo || z > hi) continue
+      a = Math.min(a, pos.getY(i))
+      b = Math.max(b, pos.getY(i))
+    }
+    return b - a
+  }
+  if (span(box.max.z - len * 0.12, box.max.z) > span(box.min.z, box.min.z + len * 0.12)) geometry.rotateY(Math.PI)
+  geometry.computeBoundingBox()
+  const b2 = geometry.boundingBox!
+  const c = b2.getCenter(new Vector3())
+  const k = 1.13 / (b2.max.z - b2.min.z)
+  geometry.translate(-c.x, -c.y, -b2.min.z).scale(k, k, k).translate(0, 0, -0.48)
+  return { geometry, material: new MeshStandardMaterial({ map, roughness: 0.45, metalness: 0.15 }) }
 }
 
 /** A small-bore biathlon rifle along +z (muzzle forward): shaped wooden stock, black action and barrel, diopter sight, magazine, carry harness. */

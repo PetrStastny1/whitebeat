@@ -423,7 +423,7 @@ export class RaceView {
     } else {
       const torso = rig.at('Torso', this.tmpA)
       const frame = rig.frame('Torso', this.qb)
-      const back = new Vector3(-0.06, rig.kind === 'racer' ? 0.02 : 0.1, -0.2).applyQuaternion(frame)
+      const back = new Vector3(-0.06, rig.kind !== 'lod' ? 0.02 : 0.1, -0.2).applyQuaternion(frame)
       // Muzzle up over the right shoulder, stock down by the left hip; the action faces out.
       const tilt = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -0.3).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2)).multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI))
       eq.set(eq.rifles, i, torso.add(back), frame.multiply(tilt), this.s1)
@@ -432,14 +432,26 @@ export class RaceView {
     const fit = rig.fit
     const head = rig.at('Head', this.tmpA)
     const hf = rig.frame('Head', this.qb)
-    eq.set(eq.hats, i, head.clone().add(new Vector3(0, fit.headTop - 0.09, -0.005).applyQuaternion(hf)), hf, this.s1)
-    eq.set(eq.goggles, i, head.add(new Vector3(0, fit.headTop - 0.165, 0).applyQuaternion(hf)), hf, this.s1)
+    if (rig.kind === 'real') {
+      // the real athlete wears her own headband and braid
+      eq.hide(eq.hats, i)
+      eq.hide(eq.goggles, i)
+    } else {
+      eq.set(eq.hats, i, head.clone().add(new Vector3(0, fit.headTop - 0.09, -0.005).applyQuaternion(hf)), hf, this.s1)
+      eq.set(eq.goggles, i, head.add(new Vector3(0, fit.headTop - 0.165, 0).applyQuaternion(hf)), hf, this.s1)
+    }
     // Bibs on the chest and the back, following the torso.
     const chest = rig.at('Torso', this.tmpA)
     const tf = rig.frame('Torso', this.qb)
     const flip = this.qc.copy(tf).multiply(new Quaternion().setFromAxisAngle(UP, Math.PI))
-    eq.set(eq.bibs, i * 2, chest.clone().add(new Vector3(0, fit.bib.y, fit.bib.front).applyQuaternion(tf)), tf, this.s1)
-    eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, fit.bib.y, -fit.bib.back).applyQuaternion(tf)), flip, this.s1)
+    if (rig.kind === 'real') {
+      // her suit carries a printed bib on the chest; only the back gets the race number, lower on the shoulder blades
+      eq.hide(eq.bibs, i * 2)
+      eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, fit.bib.y - 0.1, -fit.bib.back).applyQuaternion(tf)), flip, this.s1.clone().multiplyScalar(0.8))
+    } else {
+      eq.set(eq.bibs, i * 2, chest.clone().add(new Vector3(0, fit.bib.y, fit.bib.front).applyQuaternion(tf)), tf, this.s1)
+      eq.set(eq.bibs, i * 2 + 1, chest.add(new Vector3(0, fit.bib.y, -fit.bib.back).applyQuaternion(tf)), flip, this.s1)
+    }
   }
 
   private palm(rig: Rig, side: 'L' | 'R', out: Vector3): Vector3 {
@@ -550,14 +562,14 @@ export class RaceView {
       // Low and close behind the skier, the skier a little right of centre and about half the frame tall, the
       // course running on ahead between the trees (the reference frame); a gentle bob with the stride.
       const speed = me.motion.v
-      const back = portrait ? 3.4 : 2.35
-      const up = portrait ? 1.9 : 1.15
+      const back = portrait ? 3.1 : 1.95
+      const up = portrait ? 1.8 : 1.1
       const ahead = isLap(me.stage) ? trackPoint(me.s + 10, 0) : null
       const straight = root.clone().addScaledVector(fwd, 10)
       const aim = ahead ? new Vector3(ahead.x, ahead.y, ahead.z).lerp(straight, portrait ? 0.75 : 0.35) : straight
       const bob = this.reduceMotion ? 0 : Math.sin(me.stride * Math.PI * 2) * 0.025 * Math.min(1, speed / 6)
-      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : -0.42).add(new Vector3(0, up + bob, 0))
-      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.62, 0)).addScaledVector(right, portrait ? 0 : -0.35)
+      pos = root.clone().addScaledVector(fwd, -back).addScaledVector(right, portrait ? 0.1 : 0.45).add(new Vector3(0, up + bob, 0))
+      look = aim.add(new Vector3(0, portrait ? 0.95 : 0.7, 0)).addScaledVector(right, portrait ? 0 : 0.9)
       fov = (portrait ? 62 : 56) + Math.max(0, speed - 7) * 0.9
       rate = 8
     }
@@ -657,6 +669,10 @@ export class RaceView {
 
   render(): void {
     this.renderer.info.reset()
+    // In the scope the camera sits at the player's eye: the player's own body would fill the lens.
+    const me = this.visuals[0]
+    if (me) me.rig.visible = this.scope < 0.5
+    this.kit.equipment.group.visible = this.scope < 0.5
     if (this.post && this.level >= 1) {
       this.post.scope = this.scope
       this.post.bloom = this.level >= 3

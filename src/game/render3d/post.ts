@@ -115,11 +115,11 @@ export class Post {
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
         // Grade: vibrance (muted colours gain most), an S-curve for crisp contrast, cool shadows, warm-white highlights.
         float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-        c = mix(vec3(luma), c, 1.1 + 0.22 * (1.0 - sat));
+        c = mix(vec3(luma), c, 0.96 + 0.12 * (1.0 - sat));
         c = clamp(c, 0.0, 1.0);
         c = mix(c, c * c * (3.0 - 2.0 * c), 0.35);
         c += vec3(-0.012, 0.0, 0.022) * (1.0 - smoothstep(0.0, 0.55, luma));
-        c += vec3(0.012, 0.006, -0.008) * smoothstep(0.55, 1.0, luma);
+        c += vec3(0.02, 0.012, -0.012) * smoothstep(0.55, 1.0, luma);
         c *= mix(1.0, 1.0 - smoothstep(0.35, 0.95, r) * 0.32, 1.0);
         c = clamp(c, 0.0, 1.0);
         c = toSRGB(c);
